@@ -163,7 +163,6 @@ function fixture({ os = "ios", version = 18, reduced = false, snapshot = null, s
     "../Header/AppHeader": { __esModule: true, default: "AppHeader", useAppHeaderContentInset: () => 80 },
     "../navigation/useSafeBack": () => () => {},
     "../motion/ServiceMotion": { ServiceEntrance: "ServiceEntrance", ServiceMotionProvider: "ServiceMotionProvider", ServicePressable: "ServicePressable", ServiceScrollViewport: "ServiceScrollViewport" },
-    "../shared/AirPlayVideoPlayer.native": "AirPlayVideoPlayer",
     "./CourseCover.native": "CourseCover",
     "./courseZoomSnapshot": {
       saveCourseZoomSnapshot: (id, visual) => saves.push({ id, visual }),

@@ -218,7 +218,8 @@ private actor MCPTransport {
   static let shared = MCPTransport()
   private let urlKey = "endpoint"
   private let tokenKey = "token"
-  private let ownerKey = "ownerId"
+  fileprivate static let sessionOwnerKey = "ownerId"
+  private let ownerKey = MCPTransport.sessionOwnerKey
   private let playbackAuthorizationKey = "playbackAuthorization"
   private let cacheKey = "tools.v2"
   private var cachedTools: [MCPToolDefinition] = []
@@ -764,6 +765,10 @@ private actor MCPTransport {
     }
     throw MCPError.invalidResponse
   }
+}
+
+func iosCourseVisibilityOwnerID() -> String? {
+  KeychainStore.shared.get(MCPTransport.sessionOwnerKey)
 }
 
 public enum VIDKARWidgetUsageRefresh {
@@ -3026,8 +3031,8 @@ public final class VidkarMCPModule: Module {
     AsyncFunction("configure") { (url: String, token: String, ownerId: String) async throws in
       try await MCPTransport.shared.configure(url: url, token: token, ownerId: ownerId)
     }
-    AsyncFunction("setCourseCatalogVisibility") { (enabled: Bool) throws in
-      try IOSCourseVisibility.setEnabled(enabled)
+    AsyncFunction("setCourseCatalogVisibilityForUser") { (userId: String, enabled: Bool) throws in
+      try IOSCourseVisibility.setEnabled(enabled, for: userId)
       #if VIDKAR_LEGACY_INTENTS
       if #available(iOS 16.0, *) {
         VIDKARAppShortcuts.updateAppShortcutParameters()

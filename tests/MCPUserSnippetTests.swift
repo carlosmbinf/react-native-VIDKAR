@@ -2,6 +2,9 @@ import Foundation
 import ImageIO
 import SwiftUI
 
+private var fixtureCourseVisibilityOwnerID: String? = "fixture-owner"
+func iosCourseVisibilityOwnerID() -> String? { fixtureCourseVisibilityOwnerID }
+
 private final class AvatarProtocol: URLProtocol {
   static var body = Data()
   static var status = 200
@@ -185,13 +188,17 @@ private struct MCPUserSnippetTests {
       """)
     precondition(filteredCatalog?.contains("\"course\"") == false)
     precondition(filteredCatalog?.contains("\"movie\"") == true)
-    try IOSCourseVisibility.setEnabled(false)
+    try IOSCourseVisibility.setEnabled(false, for: "fixture-owner")
     precondition(validatedVIDKAROpenLink("vidkar://course/c1") == nil)
     precondition(validatedVIDKAROpenLink("vidkar://lesson/l1") == nil)
     precondition(validatedVIDKARInAppSearchLink(query: "Ciencias", entityType: "course") == nil)
-    try IOSCourseVisibility.setEnabled(true)
+    try IOSCourseVisibility.setEnabled(true, for: "fixture-owner")
     precondition(validatedVIDKAROpenLink("vidkar://course/c1") != nil)
-    try IOSCourseVisibility.setEnabled(false)
+    fixtureCourseVisibilityOwnerID = "another-owner"
+    precondition(validatedVIDKAROpenLink("vidkar://course/c1") == nil)
+    fixtureCourseVisibilityOwnerID = nil
+    precondition(validatedVIDKAROpenLink("vidkar://course/c1") == nil)
+    try IOSCourseVisibility.setEnabled(false, for: "")
     precondition(validatedVIDKAROpenLink("https://attacker.example/user/u1") == nil)
     precondition(validatedVIDKAROpenLink("vidkar://unknown/u1") == nil)
     precondition(validatedVIDKARInAppSearchLink(query: "Carlos Medina", entityType: "user")?.absoluteString == "vidkar://search?q=Carlos%20Medina&entity=user")

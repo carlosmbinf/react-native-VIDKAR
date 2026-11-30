@@ -5,7 +5,7 @@ import { memo, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { Card, Chip, Divider, HelperText, Switch, Text, useTheme } from 'react-native-paper';
 
-import useIosCoursesVisibility from '../../../hooks/useIosCoursesVisibility';
+import { useIosCoursesVisibilityForUser } from '../../../hooks/useIosCoursesVisibility';
 
 const Meteor =
 	/** @type {typeof MeteorBase & { useTracker: typeof import('@meteorrn/core').useTracker }} */ (
@@ -32,10 +32,10 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 	const itemId = item?._id || null;
 	const [iosCoursesUpdating, setIosCoursesUpdating] = useState(false);
 	const [iosCoursesError, setIosCoursesError] = useState('');
-	const iosCoursesVisibility = useIosCoursesVisibility();
 	const loggedInUser = Meteor.useTracker(() => Meteor.user(), []);
 	const canManageIosCourses = loggedInUser?.profile?.role === 'admin'
 		|| String(loggedInUser?.username || '').toLowerCase() === 'carlosmbinf';
+	const iosCoursesVisibility = useIosCoursesVisibilityForUser(canManageIosCourses ? itemId : null);
 
 	const { userDoc } = Meteor.useTracker(() => {
 		const id = itemId || Meteor.userId();
@@ -129,9 +129,10 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 	);
 
 	const toggleIosCourses = (enabled) => {
+		if (!itemId) return;
 		setIosCoursesUpdating(true);
 		setIosCoursesError('');
-		Meteor.call('cursos.iosVisibility.set', enabled, (error) => {
+		Meteor.call('cursos.iosVisibility.set', itemId, enabled, (error) => {
 			setIosCoursesUpdating(false);
 			if (!error) return;
 
@@ -272,7 +273,7 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 						<OptionRow
 							icon="apple"
 							label="Cursos en iOS"
-							description="Muestra u oculta catálogo, lecciones y accesos a cursos en la app de iPhone."
+							description="Muestra u oculta el catálogo y los accesos a cursos en iPhone para este usuario."
 							value={iosCoursesVisibility.enabled}
 							disabled={!iosCoursesVisibility.ready || iosCoursesUpdating}
 							onToggle={toggleIosCourses}
@@ -289,7 +290,6 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 						/>
 						{iosCoursesUpdating ? <Text style={[ui.rowDesc, { color: palette.copy }]}>Guardando cambio...</Text> : null}
 						{iosCoursesError ? <HelperText type="error" visible>{iosCoursesError}</HelperText> : null}
-						{iosCoursesVisibility.nativeSyncError ? <HelperText type="error" visible>{iosCoursesVisibility.nativeSyncError}</HelperText> : null}
 					</>
 				) : null}
 			</Card.Content>

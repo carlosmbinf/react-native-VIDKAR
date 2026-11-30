@@ -38,6 +38,85 @@ const targetFile = path.join(
   "VLCPlayer.js"
 );
 
+const iosPlayerFile = path.join(path.dirname(targetFile), "ios", "RCTVLCPlayer", "RCTVLCPlayer.m");
+const iosPlayer = fs.readFileSync(iosPlayerFile, "utf8");
+const subtitleSource = `    _player.media = [VLCMedia mediaWithURL:uri];`;
+const sourceWithSubtitle = `${subtitleSource}
+    if (_subtitleUri) {
+        [_player addPlaybackSlave:_subtitleUri type:VLCMediaPlaybackSlaveTypeSubtitle enforce:YES];
+    }`;
+const iosReplacements = [
+  ["    NSString * _subtitleUri;", "    NSURL * _subtitleUri;"],
+  ["    BOOL _autoplay;", "    BOOL _autoplay;\n    BOOL _resumeOnActivation;"],
+  ["name:UIApplicationWillResignActiveNotification", "name:UIApplicationDidEnterBackgroundNotification"],
+  ["name:UIApplicationWillEnterForegroundNotification", "name:UIApplicationDidBecomeActiveNotification"],
+  ["@selector(applicationWillResignActive:)", "@selector(applicationDidEnterBackground:)"],
+  ["@selector(applicationWillEnterForeground:)", "@selector(applicationDidBecomeActive:)"],
+  [`- (void)applicationWillEnterForeground:(NSNotification *)notification
+{
+    if (!_paused)
+        [self play];
+}
+
+- (void)applicationWillResignActive:(NSNotification *)notification
+{
+    if (!_paused)
+        [self play];
+}`, `- (void)applicationDidBecomeActive:(NSNotification *)notification
+{
+    if (_resumeOnActivation) {
+        _resumeOnActivation = NO;
+        [self play];
+    }
+}
+
+- (void)applicationDidEnterBackground:(NSNotification *)notification
+{
+    VLCMediaPlayerState state = _player.state;
+    _resumeOnActivation = !_paused &&
+        (state == VLCMediaPlayerStatePlaying || state == VLCMediaPlayerStateOpening || state == VLCMediaPlayerStateBuffering);
+    if (_resumeOnActivation) {
+        [_player pause];
+    }
+}`],
+  [`- (void)play
+{
+    if (_player) {`, `- (void)play
+{
+    if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) {
+        _resumeOnActivation = _player != nil;
+        return;
+    }
+    if (_player) {`],
+  ["- (void)pause\n{\n", "- (void)pause\n{\n    _resumeOnActivation = NO;\n"],
+  ["    if (_autoplay)\n        [_player play];", "    if (_autoplay && !_paused)\n        [self play];"],
+  ['    int initType = [source objectForKey:@"initType"];', '    int initType = [[source objectForKey:@"initType"] intValue];'],
+  ['    NSDictionary* initOptions = [source objectForKey:@"initOptions"];', '    NSArray *initOptions = [source objectForKey:@"initOptions"];'],
+  [subtitleSource, sourceWithSubtitle],
+  [`    NSURL *url = [NSURL URLWithString:subtitleUri];\n    \n    if (url.absoluteString.length != 0 && _player) {
+        _subtitleUri = url;
+        [_player addPlaybackSlave:_subtitleUri type:VLCMediaPlaybackSlaveTypeSubtitle enforce:YES];
+    } else {
+        NSLog(@"Invalid subtitle URI: %@", subtitleUri);
+    }`, `    _subtitleUri = subtitleUri.length ? [NSURL URLWithString:subtitleUri] : nil;
+    if (_subtitleUri && _player) {
+        [_player addPlaybackSlave:_subtitleUri type:VLCMediaPlaybackSlaveTypeSubtitle enforce:YES];
+    }`],
+];
+
+let patchedIosPlayer = iosPlayer;
+for (const [original, replacement] of iosReplacements) {
+  if (patchedIosPlayer.includes(replacement)) continue;
+  if (!patchedIosPlayer.includes(original)) {
+    throw new Error("[patch-vlc-media-player] No se encontró el bloque esperado del reproductor iOS.");
+  }
+  patchedIosPlayer = patchedIosPlayer.replace(original, replacement);
+}
+if (patchedIosPlayer !== iosPlayer) {
+  fs.writeFileSync(iosPlayerFile, patchedIosPlayer, "utf8");
+  console.log("[patch-vlc-media-player] Subtítulos y reproducción en primer plano de VLC para iOS corregidos.");
+}
+
 const sourceNeedle = "const source = resolveAssetSource(this.props.source) || {};";
 const sourceReplacement = `const resolvedSource = resolveAssetSource(this.props.source) || {};
     const source = {

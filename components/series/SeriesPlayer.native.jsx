@@ -2,14 +2,13 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
 import * as SecureStore from "expo-secure-store";
 import React from "react";
-import { Modal, Platform, Pressable, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
 import { ActivityIndicator, Button, IconButton, Surface, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getHlsServerUrl } from "../../services/meteor/client.native";
 import { useCurrentSession } from "../../services/meteor/session";
 import { addChapterView, prepareChapterPlayback } from "../../services/series/seriesPlayback.native";
-import AirPlayVideoPlayer from "../shared/AirPlayVideoPlayer.native";
 
 const { VLCPlayer } = require("react-native-vlc-media-player");
 
@@ -69,13 +68,11 @@ const SeriesPlayer = () => {
   const [controlsVisible, setControlsVisible] = React.useState(true);
   const [subtitleSizeId, setSubtitleSizeId] = React.useState("md");
   const [subtitleDialogVisible, setSubtitleDialogVisible] = React.useState(false);
-  const [externalSubtitleEnabled] = React.useState(true);
-  const currentTimeRef = React.useRef(0);
+  const streamOffsetRef = React.useRef(0);
   const durationRef = React.useRef(0);
   const lastSavedRef = React.useRef(0);
   const cancelUrlRef = React.useRef("");
   const cancelledSessionUrlsRef = React.useRef(new Set());
-  const playerRef = React.useRef(null);
   const viewRegisteredRef = React.useRef(false);
   const pollTimerRef = React.useRef(null);
   const controlsHideTimerRef = React.useRef(null);
@@ -117,7 +114,18 @@ const SeriesPlayer = () => {
     const fallbackPlaylist = joinUrl(hlsOrigin, `${base}/${encode(sessionId)}/index.m3u8`);
     cancelUrlRef.current = cancelUrl;
     const clearPoll = () => { if (pollTimerRef.current) clearTimeout(pollTimerRef.current); pollTimerRef.current = null; };
-    const applyStatus = (status) => { if (cancelled) return; const canPlay = status?.playlistReady || status?.ready; if (canPlay) setPlaylistUrl(normalizePlaylistUrl(status.playlistUrl, hlsOrigin) || fallbackPlaylist); if (Number(status?.durationSeconds) > 0) { setDuration(Number(status.durationSeconds) * 1000); durationRef.current = Number(status.durationSeconds) * 1000; } };
+    const applyStatus = (status) => {
+      if (cancelled) return;
+      if (status?.playlistReady || status?.ready) {
+        streamOffsetRef.current = Number(status.startAtSeconds ?? Math.floor(startAtMs / 1000)) * 1000;
+        setPlaylistUrl(normalizePlaylistUrl(status.playlistUrl, hlsOrigin) || fallbackPlaylist);
+      }
+      const durationMs = Number(status?.durationSeconds) * 1000;
+      if (durationMs > 0) {
+        durationRef.current = durationMs;
+        setDuration(durationMs);
+      }
+    };
     const poll = async () => { if (cancelled) return; try { const response = await fetch(statusUrl, { signal: controller.signal }); const status = await response.json(); if (!response.ok || status?.success === false || status?.status === "error") throw new Error(status?.error || PLAYER_ERROR); applyStatus(status); pollTimerRef.current = setTimeout(poll, status?.status === "ready" ? 10000 : HLS_POLL_MS); } catch (nextError) { if (!cancelled) setStreamError(nextError?.message || PLAYER_ERROR); } };
     setPlaylistUrl(null); setStreamError("");
     fetch(prepareUrl, { method: "POST", signal: controller.signal }).then(async (response) => { const status = await response.json(); if (!response.ok || status?.success === false) throw new Error(status?.error || PLAYER_ERROR); applyStatus(status); pollTimerRef.current = setTimeout(poll, status?.status === "ready" ? 10000 : HLS_POLL_MS); }).catch((nextError) => { if (!cancelled) setStreamError(nextError?.message || PLAYER_ERROR); });
@@ -143,18 +151,33 @@ const SeriesPlayer = () => {
     };
   }, [controlsVisible, revealControls]);
   React.useEffect(() => () => { cancelSeriesHlsSession(cancelUrlRef.current); }, [cancelSeriesHlsSession]);
-  React.useEffect(() => { currentTimeRef.current = currentTime; durationRef.current = duration; const seconds = Math.floor(currentTime / 1000); if (chapterId && seconds >= RESUME_MIN_SECONDS && Math.abs(seconds - lastSavedRef.current) >= SAVE_INTERVAL_SECONDS) { lastSavedRef.current = seconds; saveProgress(chapterId, { completed: false, currentTime: seconds, duration: Math.floor(duration / 1000) }, chapter); } }, [chapter, chapterId, currentTime, duration]);
+  React.useEffect(() => { durationRef.current = duration; const seconds = Math.floor(currentTime / 1000); if (chapterId && seconds >= RESUME_MIN_SECONDS && Math.abs(seconds - lastSavedRef.current) >= SAVE_INTERVAL_SECONDS) { lastSavedRef.current = seconds; saveProgress(chapterId, { completed: false, currentTime: seconds, duration: Math.floor(duration / 1000) }, chapter); } }, [chapter, chapterId, currentTime, duration]);
 
   const selectedSubtitleSize = SUBTITLE_SIZE_OPTIONS.find((item) => item.id === subtitleSizeId) || SUBTITLE_SIZE_OPTIONS[1];
   const subtitleUrl = chapterId ? joinUrl(hlsOrigin, `/getsubtitleSeries?idCapitulo=${encode(chapterId)}`) : undefined;
-  const subtitleTextTracks = subtitleUrl
-    ? [{ uri: subtitleUrl, language: "es", title: "Subtítulos", type: "text/vtt" }]
-    : [];
-  const source = playlistUrl ? { uri: playlistUrl, initType: 2, initOptions: [...BUFFER_OPTIONS, `--freetype-rel-fontsize=${selectedSubtitleSize.relativeFontSize}`, `--sub-text-scale=${selectedSubtitleSize.textScale}`], acceptInvalidCertificates: false } : null;
-  const NativePlayer = Platform.OS === "ios" ? AirPlayVideoPlayer : VLCPlayer;
-  const playerSource = Platform.OS === "ios" && playlistUrl
-    ? { uri: playlistUrl, contentType: "hls" }
-    : source;
+  const source = React.useMemo(() => playlistUrl ? {
+    uri: playlistUrl,
+    initType: 2,
+    initOptions: [
+      ...BUFFER_OPTIONS,
+      `--freetype-rel-fontsize=${selectedSubtitleSize.relativeFontSize}`,
+      `--sub-text-scale=${selectedSubtitleSize.textScale}`,
+    ],
+    acceptInvalidCertificates: false,
+  } : null, [playlistUrl, selectedSubtitleSize]);
+  const reloadAt = (position) => {
+    setStartAtMs(position);
+    setPlaylistUrl(null);
+    setHasFrame(false);
+    setStreamReload((value) => value + 1);
+    revealControls();
+  };
+  const selectSubtitleSize = (sizeId) => {
+    setSubtitleDialogVisible(false);
+    if (sizeId === subtitleSizeId) return;
+    setSubtitleSizeId(sizeId);
+    if (source) reloadAt(currentTime);
+  };
   const modalCardWidth = Math.min(520, Math.max(280, windowWidth - 48));
   const progress = duration > 0 ? clamp(currentTime / duration, 0, 1) : 0;
   const retry = React.useCallback(() => { setStartAtMs(0); setPlaylistUrl(null); setStreamError(""); setHasFrame(false); setStreamReload((value) => value + 1); loadPlayback(); }, [loadPlayback]);
@@ -165,7 +188,119 @@ const SeriesPlayer = () => {
   if (loading) return <View style={styles.center}><ActivityIndicator color="#6366f1" size="large" /><Text style={styles.muted}>Preparando capítulo...</Text></View>;
   if (error || !chapter) return <View style={styles.center}><Text style={styles.error}>{error || "El capítulo no está disponible."}</Text><Button mode="contained" onPress={retry}>Reintentar</Button><Button onPress={handleBack}>Volver</Button></View>;
 
-    return (<><View style={styles.screen}><StatusBar hidden /><View style={styles.videoFrame}>{Platform.OS === "ios" || source ? <NativePlayer key={`${chapterId}:${streamReload}`} ref={playerRef} style={styles.video} source={playerSource} preparing={Platform.OS === "ios" && !source && !streamError} autoplay paused={paused} startAtSeconds={startAtMs / 1000} autoFullscreen={Platform.OS === "ios"} textTracks={subtitleTextTracks} subtitlesEnabled={externalSubtitleEnabled} subtitleUri={externalSubtitleEnabled ? subtitleUrl : undefined} videoAspectRatio="16:9" resizeMode="contain" acceptInvalidCertificates={false} onLoad={(event) => { const nextDuration = Math.max(durationRef.current, Number(event?.duration || 0)); setDuration(nextDuration); setHasFrame(true); setStreamError(""); revealControls(); if (!viewRegisteredRef.current) { viewRegisteredRef.current = true; addChapterView(chapterId); } }} onProgress={(event) => { const relative = Number(event?.currentTime || 0); const next = Platform.OS === "ios" ? relative : Math.max(0, relative + startAtMs); setCurrentTime(next); if (relative > 0) { setHasFrame(true); } }} onPlaying={() => { setHasFrame(true); revealControls(); }} onPaused={() => { if (Platform.OS !== "ios") setPaused(true); }} onEnd={() => { setPaused(true); saveProgress(chapterId, { completed: true, currentTime: 0, duration: Math.floor(duration / 1000) }, chapter); }} onError={() => { if (hasFrame) setStreamError(PLAYER_ERROR); }} /> : <View style={styles.center}><ActivityIndicator color="#fff" /><Text style={styles.muted}>{streamError || "Preparando streaming seguro..."}</Text></View>}{streamError ? <View style={styles.overlay}><Surface style={styles.errorCard} elevation={3}><Text style={styles.error}>{streamError}</Text><Button mode="contained" onPress={retry}>Reintentar</Button></Surface></View> : null}{controlsVisible ? <View style={[styles.topOverlay, Platform.OS === "ios" && { display: "none" }, { paddingTop: Math.max(insets.top, 10) }]}><IconButton icon="arrow-left" iconColor="#fff" onPress={handleBack} /><View style={styles.topCopy}><Text numberOfLines={1} style={styles.topTitle}>{titleOf(chapter)}</Text><Text numberOfLines={1} style={styles.topMeta}>{series?.nombre || "Series"} · T{season?.numeroTemporada || 1} · E{numberOf(chapter) || "—"}</Text></View></View> : null}<Pressable onPress={() => controlsVisible ? setControlsVisible(false) : revealControls()} style={[styles.tapLayer, Platform.OS === "ios" && { display: "none" }]} accessibilityRole="button" accessibilityLabel="Mostrar controles" />{controlsVisible ? <View style={[styles.controls, Platform.OS === "ios" && { display: "none" }]}><View style={styles.progressRow}><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View><Text style={styles.time}>{formatTime(duration)}</Text></View><View style={styles.controlRow}><IconButton icon={paused ? "play" : "pause"} iconColor="#fff" onPress={() => { setPaused((value) => !value); revealControls(); }} /><IconButton icon="rewind-10" iconColor="#fff" onPress={() => { setStartAtMs(Math.max(0, currentTime - 10000)); setPlaylistUrl(null); setHasFrame(false); setStreamReload((value) => value + 1); revealControls(); }} /><IconButton icon="fast-forward-10" iconColor="#fff" onPress={() => { setStartAtMs(Math.min(duration, currentTime + 10000)); setPlaylistUrl(null); setHasFrame(false); setStreamReload((value) => value + 1); revealControls(); }} /><Text numberOfLines={1} style={styles.controlTitle}>{titleOf(chapter)}</Text><IconButton disabled={!subtitleUrl} icon="subtitles-outline" iconColor="#fff" onPress={() => { setSubtitleDialogVisible(true); revealControls(); }} /></View></View> : null}</View></View><Modal animationType="fade" transparent supportedOrientations={["landscape", "landscape-left", "landscape-right"]} visible={resume !== null} onRequestClose={() => selectResume(false)}><View style={styles.modalBackdrop}><Surface style={[styles.resumeCard, { width: modalCardWidth }]} elevation={4}><Text style={styles.title}>Continuar capítulo</Text><Text style={styles.muted}>Te quedaste en {formatTime(resume?.currentTime || 0)}.</Text><View style={styles.modalActions}><Button onPress={() => selectResume(false)}>Desde el inicio</Button><Button mode="contained" buttonColor="#6366f1" textColor="#fff" onPress={() => selectResume(true)}>Continuar</Button></View></Surface></View></Modal><Modal animationType="fade" transparent supportedOrientations={["landscape", "landscape-left", "landscape-right"]} visible={subtitleDialogVisible} onRequestClose={() => setSubtitleDialogVisible(false)}><View style={styles.modalBackdrop}><Surface style={[styles.resumeCard, { width: modalCardWidth }]} elevation={4}><Text style={styles.title}>Subtítulos</Text>{SUBTITLE_SIZE_OPTIONS.map((option) => <Button key={option.id} mode={option.id === subtitleSizeId ? "contained" : "outlined"} buttonColor={option.id === subtitleSizeId ? "#6366f1" : undefined} textColor="#fff" onPress={() => { setSubtitleSizeId(option.id); setSubtitleDialogVisible(false); }}>{option.label}</Button>)}<Button onPress={() => setSubtitleDialogVisible(false)}>Cerrar</Button></Surface></View></Modal></>);
+  return (
+    <>
+      <View style={styles.screen}>
+        <StatusBar hidden />
+        <View style={styles.videoFrame}>
+          {source ? (
+            <VLCPlayer
+              key={`${chapterId}:${streamReload}`}
+              style={styles.video}
+              source={source}
+              autoplay
+              paused={paused}
+              subtitleUri={subtitleUrl}
+              videoAspectRatio="16:9"
+              resizeMode="contain"
+              acceptInvalidCertificates={false}
+              onLoad={(event) => {
+                const nextDuration = durationRef.current || Number(event?.duration || 0) + streamOffsetRef.current;
+                setDuration(nextDuration);
+                setHasFrame(true);
+                setStreamError("");
+                revealControls();
+                if (!viewRegisteredRef.current) {
+                  viewRegisteredRef.current = true;
+                  addChapterView(chapterId);
+                }
+              }}
+              onProgress={(event) => {
+                const relative = Number(event?.currentTime || 0);
+                setCurrentTime(Math.max(0, relative + streamOffsetRef.current));
+                if (relative > 0) setHasFrame(true);
+              }}
+              onPlaying={() => { setHasFrame(true); revealControls(); }}
+              onEnd={() => {
+                setPaused(true);
+                saveProgress(chapterId, { completed: true, currentTime: 0, duration: Math.floor(duration / 1000) }, chapter);
+              }}
+              onError={() => { if (hasFrame) setStreamError(PLAYER_ERROR); }}
+            />
+          ) : (
+            <View style={styles.center}>
+              <ActivityIndicator color="#fff" />
+              <Text style={styles.muted}>{streamError || "Preparando streaming seguro..."}</Text>
+            </View>
+          )}
+          {streamError ? (
+            <View style={styles.overlay}>
+              <Surface style={styles.errorCard} elevation={3}>
+                <Text style={styles.error}>{streamError}</Text>
+                <Button mode="contained" onPress={retry}>Reintentar</Button>
+              </Surface>
+            </View>
+          ) : null}
+          {controlsVisible ? (
+            <View style={[styles.topOverlay, { paddingTop: Math.max(insets.top, 10) }]}>
+              <IconButton icon="arrow-left" iconColor="#fff" onPress={handleBack} accessibilityLabel="Volver" />
+              <View style={styles.topCopy}>
+                <Text numberOfLines={1} style={styles.topTitle}>{titleOf(chapter)}</Text>
+                <Text numberOfLines={1} style={styles.topMeta}>{series?.nombre || "Series"} · T{season?.numeroTemporada || 1} · E{numberOf(chapter) || "—"}</Text>
+              </View>
+            </View>
+          ) : null}
+          <Pressable
+            onPress={() => controlsVisible ? setControlsVisible(false) : revealControls()}
+            style={styles.tapLayer}
+            accessibilityRole="button"
+            accessibilityLabel={controlsVisible ? "Ocultar controles" : "Mostrar controles"}
+          />
+          {controlsVisible ? (
+            <View style={styles.controls}>
+              <View style={styles.progressRow}>
+                <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+                <Text style={styles.time}>{formatTime(duration)}</Text>
+              </View>
+              <View style={styles.controlRow}>
+                <IconButton icon={paused ? "play" : "pause"} iconColor="#fff" onPress={() => { setPaused((value) => !value); revealControls(); }} accessibilityLabel={paused ? "Reproducir" : "Pausar"} />
+                <IconButton icon="rewind-10" iconColor="#fff" onPress={() => reloadAt(Math.max(0, currentTime - 10000))} accessibilityLabel="Retroceder diez segundos" />
+                <IconButton icon="fast-forward-10" iconColor="#fff" onPress={() => reloadAt(Math.min(duration, currentTime + 10000))} accessibilityLabel="Adelantar diez segundos" />
+                <Text numberOfLines={1} style={styles.controlTitle}>{titleOf(chapter)}</Text>
+                <IconButton disabled={!subtitleUrl} icon="subtitles-outline" iconColor="#fff" onPress={() => { setSubtitleDialogVisible(true); revealControls(); }} accessibilityLabel="Subtítulos" />
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </View>
+      <Modal animationType="fade" transparent supportedOrientations={["landscape", "landscape-left", "landscape-right"]} visible={resume !== null} onRequestClose={() => selectResume(false)}>
+        <View style={styles.modalBackdrop}>
+          <Surface style={[styles.resumeCard, { width: modalCardWidth }]} elevation={4}>
+            <Text style={styles.title}>Continuar capítulo</Text>
+            <Text style={styles.muted}>Te quedaste en {formatTime(resume?.currentTime || 0)}.</Text>
+            <View style={styles.modalActions}>
+              <Button onPress={() => selectResume(false)}>Desde el inicio</Button>
+              <Button mode="contained" buttonColor="#6366f1" textColor="#fff" onPress={() => selectResume(true)}>Continuar</Button>
+            </View>
+          </Surface>
+        </View>
+      </Modal>
+      <Modal animationType="fade" transparent supportedOrientations={["landscape", "landscape-left", "landscape-right"]} visible={subtitleDialogVisible} onRequestClose={() => setSubtitleDialogVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <Surface style={[styles.resumeCard, { width: modalCardWidth }]} elevation={4}>
+            <Text style={styles.title}>Subtítulos</Text>
+            {SUBTITLE_SIZE_OPTIONS.map((option) => (
+              <Button key={option.id} mode={option.id === subtitleSizeId ? "contained" : "outlined"} buttonColor={option.id === subtitleSizeId ? "#6366f1" : undefined} textColor="#fff" onPress={() => selectSubtitleSize(option.id)}>
+                {option.label}
+              </Button>
+            ))}
+            <Button onPress={() => setSubtitleDialogVisible(false)}>Cerrar</Button>
+          </Surface>
+        </View>
+      </Modal>
+    </>
+  );
+
 };
 
 export default SeriesPlayer;

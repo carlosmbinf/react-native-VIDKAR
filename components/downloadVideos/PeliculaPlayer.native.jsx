@@ -5,7 +5,6 @@ import * as SecureStore from "expo-secure-store";
 import React from "react";
 import {
     Modal,
-    Platform,
     Pressable,
     StatusBar,
     StyleSheet,
@@ -28,7 +27,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getMeteorHttpOriginUrl } from "../../services/appUrls";
 import { getHlsServerUrl } from "../../services/meteor/client.native";
 import { setNativePipPlayerActive } from "../../services/pip/nativePip";
-import AirPlayVideoPlayer from "../shared/AirPlayVideoPlayer.native";
 
 const { VLCPlayer } = require("react-native-vlc-media-player");
 
@@ -656,7 +654,7 @@ const PeliculaPlayer = () => {
 
         hlsPollTimerRef.current = setTimeout(
           pollHlsStatus,
-          (Platform.OS !== "ios" && status?.playlistReady) || status?.status === "ready" ? 10000 : HLS_STATUS_POLL_MS
+          status?.playlistReady || status?.status === "ready" ? 10000 : HLS_STATUS_POLL_MS
         );
       } catch (_error) {
         if (cancelled) {
@@ -714,7 +712,7 @@ const PeliculaPlayer = () => {
         applyHlsStatus(status);
         hlsPollTimerRef.current = setTimeout(
           pollHlsStatus,
-          (Platform.OS !== "ios" && status?.playlistReady) || status?.status === "ready" ? 10000 : HLS_STATUS_POLL_MS
+          status?.playlistReady || status?.status === "ready" ? 10000 : HLS_STATUS_POLL_MS
         );
       } catch (_error) {
         if (cancelled) {
@@ -766,22 +764,6 @@ const PeliculaPlayer = () => {
     () => resolveMovieSubtitleUri(movie, hlsServerOrigin),
     [hlsServerOrigin, movie]
   );
-  const airPlayTextTracks = React.useMemo(
-    () =>
-      detectedSubtitleUri
-        ? [
-            {
-              uri: detectedSubtitleUri,
-              language: "es",
-              title: "Subtítulos",
-              type: "text/vtt",
-            },
-          ]
-        : [],
-    [detectedSubtitleUri]
-  );
-  // iOS siempre usa AVPlayer/VideoView; VLC queda reservado para Android.
-  const canUseAirPlay = Platform.OS === "ios";
   const availableTextTracks = React.useMemo(
     () =>
       Array.isArray(videoInfo?.textTracks)
@@ -1275,29 +1257,6 @@ const PeliculaPlayer = () => {
       if (!streamUrl || !vlcSource) {
         const hasHlsError = hlsPlayback.status === "error";
 
-        if (Platform.OS === "ios") {
-          return (
-            <View style={styles.videoFrame}>
-              <AirPlayVideoPlayer
-                ref={playerRef}
-                style={styles.video}
-                source={null}
-                preparing={!hasHlsError}
-                onError={handleError}
-              />
-              {hasHlsError ? (
-                <View style={styles.playerOverlayCenter}>
-                  <Surface style={[styles.playerErrorBox, { backgroundColor: "rgba(9, 17, 31, 0.9)" }]} elevation={0}>
-                    <Text variant="titleMedium" style={styles.playerErrorTitle}>{PLAYER_UNAVAILABLE_TITLE}</Text>
-                    <Text variant="bodySmall" style={styles.playerErrorCopy}>{PLAYER_UNAVAILABLE_MESSAGE}</Text>
-                    <Button mode="contained" onPress={handleRetryPlayback}>Reintentar</Button>
-                  </Surface>
-                </View>
-              ) : null}
-            </View>
-          );
-        }
-
         return (
           <View style={styles.videoFrame}>
             <View style={styles.playerOverlayCenter}>
@@ -1345,25 +1304,7 @@ const PeliculaPlayer = () => {
             isFullscreenMode && styles.videoFrameFullscreen,
           ]}
         >
-          {canUseAirPlay ? <AirPlayVideoPlayer
-            ref={playerRef}
-            style={styles.video}
-            source={{
-              uri: streamUrl,
-              contentType: "hls",
-            }}
-            textTracks={airPlayTextTracks}
-            subtitlesEnabled={externalSubtitleEnabled}
-            paused={paused}
-            startAtSeconds={hlsStartOffsetMs / 1000}
-            autoFullscreen
-            onLoad={handleLoad}
-            onProgress={handleProgress}
-            onPlaying={handlePlaying}
-            onPaused={handlePaused}
-            onEnd={handleEnded}
-            onError={handleError}
-          /> : <VLCPlayer
+          <VLCPlayer
             key={`${movie?._id || "movie"}:${reloadToken}:${mode}:${subtitleSizeId}`}
             ref={playerRef}
             style={styles.video}
@@ -1386,11 +1327,10 @@ const PeliculaPlayer = () => {
             onPaused={handlePaused}
             onEnd={handleEnded}
             onError={handleError}
-          />}
+          />
 
           <Pressable
-            style={[styles.videoTapLayer, canUseAirPlay && styles.nativeControlsOnly]}
-            pointerEvents={canUseAirPlay ? "box-none" : "auto"}
+            style={styles.videoTapLayer}
             onPress={handleTogglePlayerChrome}
             accessibilityRole="button"
             accessibilityLabel={playerChromeVisible ? "Ocultar controles" : "Mostrar controles"}
@@ -1430,7 +1370,7 @@ const PeliculaPlayer = () => {
             </View>
           ) : null}
 
-          {playerChromeVisible && !canUseAirPlay ? (
+          {playerChromeVisible ? (
             <View style={styles.netflixControls} pointerEvents="box-none">
               <View style={styles.progressRow}>
                 <View style={styles.progressTrack}>
@@ -1525,8 +1465,6 @@ const PeliculaPlayer = () => {
     },
     [
       activeTextTrackLabel,
-      airPlayTextTracks,
-      canUseAirPlay,
       detectedSubtitleUri,
       durationMs,
       externalSubtitleEnabled,
@@ -1546,7 +1484,6 @@ const PeliculaPlayer = () => {
       hasRenderedFrame,
       hasSubtitle,
       hlsPlayback.status,
-      hlsStartOffsetMs,
       hlsPreparing,
       movie,
       palette.accent,
@@ -1922,9 +1859,6 @@ const styles = StyleSheet.create({
   videoTapLayer: {
     ...StyleSheet.absoluteFill,
     zIndex: 1,
-  },
-  nativeControlsOnly: {
-    display: "none",
   },
   playerLoadingOverlay: {
     ...StyleSheet.absoluteFill,

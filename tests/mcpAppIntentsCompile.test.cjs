@@ -223,11 +223,11 @@ test("los App Intents y el provider compilan en módulos separados", {
   const bridgeStart = original.indexOf("public final class VidkarMCPModule: Module {");
   const bridgeEnd = original.indexOf("@available(iOS 17.0, *)\npublic struct VidkarMCPAppIntentsPackage", bridgeStart);
   assert.ok(bridgeStart > 0 && bridgeEnd > bridgeStart, "Debe localizarse el bridge Expo");
-  const visibilitySetter = /AsyncFunction\("setCourseCatalogVisibility"\) \{ \(enabled: Bool\) throws in\n([\s\S]*?)\n    \}/.exec(original.slice(bridgeStart, bridgeEnd));
+  const visibilitySetter = /AsyncFunction\("setCourseCatalogVisibilityForUser"\) \{ \(userId: String, enabled: Bool\) throws in\n([\s\S]*?)\n    \}/.exec(original.slice(bridgeStart, bridgeEnd));
   assert.ok(visibilitySetter, "Debe compilarse el setter real de visibilidad de cursos");
   const source = (original.slice(0, bridgeStart) + original.slice(bridgeEnd))
     .replace("import ExpoModulesCore\n", "")
-    + `\nprivate func validateCourseCatalogVisibility(_ enabled: Bool) throws {\n${visibilitySetter[1]}\n}\n`;
+    + `\nprivate func validateCourseCatalogVisibility(_ userId: String, _ enabled: Bool) throws {\n${visibilitySetter[1]}\n}\n`;
   const modulePath = path.join(directory, "VidkarMCP.swift");
   fs.writeFileSync(modulePath, source);
   const helpers = ["IOSCourseVisibility.swift", "MCPQueryPolicy.swift", "MCPNaturalLanguagePlanner.swift", "MCPInAppSearch.swift", "MCPCatalogQuery.swift", "MCPUserSnippet.swift"]

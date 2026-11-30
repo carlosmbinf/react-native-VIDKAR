@@ -1,6 +1,6 @@
 import { Stack } from "expo-router";
 import { BlurTargetView } from "expo-blur";
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
     MD3DarkTheme,
@@ -14,10 +14,17 @@ import SiriSearchNavigation from "../components/mcp/SiriSearchNavigation.native"
 import ProxyVpnWidgetSyncHost from "../components/widgets/ProxyVpnWidgetSyncHost";
 import { appHeaderBlurTargetRef } from "../components/Header/appHeaderBlurTarget";
 import useIosCoursesVisibility from "../hooks/useIosCoursesVisibility";
+import { syncIosCourseVisibility } from "../services/courses/iosCourseVisibility.native";
 import { useColorScheme } from "../hooks/use-color-scheme";
 
 export default function RootLayout() {
-  useIosCoursesVisibility();
+  const { userId, enabled, ready } = useIosCoursesVisibility();
+  useEffect(() => {
+    if (process.env.EXPO_OS !== "ios") return;
+    syncIosCourseVisibility(userId, ready && enabled).catch((error) => {
+      console.error("[Cursos iOS] No se pudo sincronizar la visibilidad con Siri y Spotlight.", error);
+    });
+  }, [userId, ready, enabled]);
   const colorScheme = useColorScheme();
   const isDarkMode = colorScheme === "dark";
   const theme = useMemo(

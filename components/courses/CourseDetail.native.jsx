@@ -14,7 +14,6 @@ import AppHeader, { useAppHeaderContentInset } from "../Header/AppHeader";
 import { SuscripcionesCursoCollection } from "../collections/collections";
 import { getHlsServerUrl } from "../../services/meteor/client.native";
 import { ServiceEntrance, ServiceMotionProvider, ServiceScrollViewport } from "../motion/ServiceMotion";
-import AirPlayVideoPlayer from "../shared/AirPlayVideoPlayer.native";
 import useSafeBack from "../navigation/useSafeBack";
 import CourseCover from "./CourseCover.native";
 import { clearCourseZoomSnapshot, getCourseZoomSnapshot } from "./courseZoomSnapshot";
@@ -178,7 +177,6 @@ const CourseVideoPlayer = ({ durationSeconds, lesson, sourceUrl, startAtSeconds,
   const [chromeVisible, setChromeVisible] = React.useState(true);
   const [fullscreen, setFullscreen] = React.useState(false);
   const [playback, setPlayback] = React.useState({ currentTime: 0, duration: 0, position: 0 });
-  const playerRef = React.useRef(null);
   const interruptionTimerRef = React.useRef(null);
   const persistedPlaybackSecondsRef = React.useRef(Number(startAtSeconds || 0));
 
@@ -278,32 +276,8 @@ const CourseVideoPlayer = ({ durationSeconds, lesson, sourceUrl, startAtSeconds,
   const progressRatio = playback.duration > 0 ? Math.max(0, Math.min(1, playback.position)) : 0;
   const playerSurface = (isFullscreen) => (
     <View style={[styles.videoFrame, isFullscreen && styles.videoFrameFullscreen]}>
-      {Platform.OS === "ios" ? <AirPlayVideoPlayer
-        ref={playerRef}
-        style={styles.video}
-        source={{ uri: sourceUrl, contentType: "hls" }}
-        paused={paused}
-        startAtSeconds={startAtSeconds}
-        autoFullscreen
-        onLoad={(event) => {
-          setBuffering(false);
-          const duration = Number(durationSeconds || 0) * 1000 || Number(event?.duration || 0);
-          setPlayback((current) => ({ ...current, duration }));
-        }}
-        onProgress={handleProgress}
-        onPlaying={handlePlaying}
-        onPaused={() => { setBuffering(false); setIsPlaying(false); }}
-        onEnd={() => {
-          setPaused(true);
-          setIsPlaying(false);
-          setBuffering(false);
-          persistedPlaybackSecondsRef.current = 0;
-          saveCoursePlayback(lesson?._id, { completed: true, currentTime: 0, duration: Math.floor(playback.duration / 1000) });
-        }}
-        onError={handleError}
-      /> : <VLCPlayer
+      <VLCPlayer
         key={`${lesson?._id || "lesson"}:${sourceUrl}:${isFullscreen ? "fullscreen" : "inline"}`}
-        ref={playerRef}
         style={styles.video}
         source={source}
         autoplay
@@ -328,10 +302,9 @@ const CourseVideoPlayer = ({ durationSeconds, lesson, sourceUrl, startAtSeconds,
           saveCoursePlayback(lesson?._id, { completed: true, currentTime: 0, duration: Math.floor(playback.duration / 1000) });
         }}
         onError={handleError}
-      />}
+      />
       <Pressable
         style={styles.videoTapLayer}
-        pointerEvents={Platform.OS === "ios" ? "box-none" : "auto"}
         onPress={() => setChromeVisible((current) => !current)}
         accessibilityRole="button"
         accessibilityLabel="Mostrar u ocultar controles"
@@ -342,7 +315,7 @@ const CourseVideoPlayer = ({ durationSeconds, lesson, sourceUrl, startAtSeconds,
       {playerError ? (
         <View style={styles.playerOverlayCenter}><Surface style={styles.playerErrorBox} elevation={0}><IconButton icon="alert-circle-outline" size={38} iconColor="#f43f5e" /><Text style={styles.playerErrorTitle}>Servicio no disponible</Text><Text style={styles.playerErrorCopy}>{playerError}</Text><Button mode="contained" icon="refresh" onPress={onRetry}>Reintentar</Button></Surface></View>
       ) : null}
-      {chromeVisible && Platform.OS !== "ios" ? (
+      {chromeVisible ? (
         <View style={styles.netflixControls} pointerEvents="box-none">
           <View style={styles.progressRow}><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${progressRatio * 100}%` }]} /><View style={[styles.progressKnob, { left: `${progressRatio * 100}%` }]} /></View><Text style={styles.progressTimeText}>{formatPlaybackTime(playback.duration)}</Text></View>
           <View style={styles.netflixControlRow}>

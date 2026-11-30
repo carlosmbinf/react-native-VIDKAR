@@ -1,14 +1,15 @@
 import Foundation
 
 enum IOSCourseVisibility {
-  static let defaultsKey = "vidkar.iosCoursesEnabled"
+  static let defaultsKey = "vidkar.iosCoursesEnabledOwner"
 
   static var isEnabled: Bool {
-    UserDefaults(suiteName: "group.com.vidkar")?.bool(forKey: defaultsKey) ?? false
+    guard let ownerId = iosCourseVisibilityOwnerID(), !ownerId.isEmpty else { return false }
+    return UserDefaults(suiteName: "group.com.vidkar")?.string(forKey: defaultsKey) == ownerId
   }
 
   static func allows(entityType: String) -> Bool {
-    isEnabled || !["course", "curso", "lesson", "leccion"].contains(entityType.lowercased())
+    !["course", "curso", "lesson", "leccion"].contains(entityType.lowercased()) || isEnabled
   }
 
   static func blocksTool(name: String, arguments: [String: Any]) -> Bool {
@@ -45,10 +46,14 @@ enum IOSCourseVisibility {
     return filteredOutput
   }
 
-  static func setEnabled(_ enabled: Bool) throws {
+  static func setEnabled(_ enabled: Bool, for userId: String) throws {
     guard let defaults = UserDefaults(suiteName: "group.com.vidkar") else {
       throw NSError(domain: "VIDKAR.IOSCourseVisibility", code: 1)
     }
-    defaults.set(enabled, forKey: defaultsKey)
+    if enabled && !userId.isEmpty {
+      defaults.set(userId, forKey: defaultsKey)
+    } else {
+      defaults.removeObject(forKey: defaultsKey)
+    }
   }
 }

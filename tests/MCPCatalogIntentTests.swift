@@ -30,7 +30,7 @@ private struct MCPCatalogIntentTests {
     }
     visibilityDefaults?.removeObject(forKey: IOSCourseVisibility.defaultsKey)
     precondition(!IOSCourseVisibility.isEnabled)
-    try IOSCourseVisibility.setEnabled(false)
+    try IOSCourseVisibility.setEnabled(false, for: "fixture-owner")
     let transport = MCPTransport.shared
     let network = FixtureNetwork.shared
     func assertDialog<Result: ProvidesDialog>(_ result: Result) {
@@ -138,7 +138,7 @@ private struct MCPCatalogIntentTests {
     let hiddenCourses = try await VIDKARSiriContentCatalog.search(.course, matching: "Tema")
     let callsAfterHiddenCourses = await network.calls
     precondition(hiddenCourses.isEmpty && callsAfterHiddenCourses == callsBeforeHiddenCourses)
-    try IOSCourseVisibility.setEnabled(true)
+    try IOSCourseVisibility.setEnabled(true, for: "fixture-owner")
     do {
       _ = try await VIDKARSiriContentCatalog.search(.lesson, matching: "Capítulo 1")
       preconditionFailure("No aceptar resultados de un tipo distinto al pedido")

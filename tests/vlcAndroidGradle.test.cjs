@@ -20,6 +20,50 @@ const optimizedGradle = legacyGradle.replace(
   "proguard-android-optimize.txt"
 );
 const patchedPlayer = "const resolvedSource = resolveAssetSource(this.props.source) || {};";
+const originalIosPlayer = `    NSString * _subtitleUri;
+    BOOL _autoplay;
+    selector:@selector(applicationWillResignActive:) name:UIApplicationWillResignActiveNotification
+    selector:@selector(applicationWillEnterForeground:) name:UIApplicationWillEnterForegroundNotification
+- (void)applicationWillEnterForeground:(NSNotification *)notification
+{
+    if (!_paused)
+        [self play];
+}
+
+- (void)applicationWillResignActive:(NSNotification *)notification
+{
+    if (!_paused)
+        [self play];
+}
+
+- (void)play
+{
+    if (_player) {}
+}
+
+- (void)pause
+{
+}
+
+- (void)setSource:(NSDictionary *)source
+{
+    int initType = [source objectForKey:@"initType"];
+    NSDictionary* initOptions = [source objectForKey:@"initOptions"];
+    _player.media = [VLCMedia mediaWithURL:uri];
+    if (_autoplay)
+        [_player play];
+}
+
+- (void)setSubtitleUri:(NSString *)subtitleUri
+{
+    NSURL *url = [NSURL URLWithString:subtitleUri];\n    \n    if (url.absoluteString.length != 0 && _player) {
+        _subtitleUri = url;
+        [_player addPlaybackSlave:_subtitleUri type:VLCMediaPlaybackSlaveTypeSubtitle enforce:YES];
+    } else {
+        NSLog(@"Invalid subtitle URI: %@", subtitleUri);
+    }
+}
+`;
 
 function fixture(t, gradle = legacyGradle, player = patchedPlayer) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vidkar-vlc-gradle-"));
@@ -28,15 +72,19 @@ function fixture(t, gradle = legacyGradle, player = patchedPlayer) {
   const vlc = path.join(root, "node_modules", "react-native-vlc-media-player");
   fs.mkdirSync(scripts, { recursive: true });
   fs.mkdirSync(path.join(vlc, "android"), { recursive: true });
+  fs.mkdirSync(path.join(vlc, "ios", "RCTVLCPlayer"), { recursive: true });
   const script = path.join(scripts, "patch-vlc-media-player.js");
   fs.copyFileSync(path.join(projectRoot, "scripts", "patch-vlc-media-player.js"), script);
   const gradleFile = path.join(vlc, "android", "build.gradle");
   if (gradle !== null) fs.writeFileSync(gradleFile, gradle);
   const playerFile = path.join(vlc, "VLCPlayer.js");
+  const iosPlayerFile = path.join(vlc, "ios", "RCTVLCPlayer", "RCTVLCPlayer.m");
   fs.writeFileSync(playerFile, player);
+  fs.writeFileSync(iosPlayerFile, originalIosPlayer);
   return {
     gradleFile,
     playerFile,
+    iosPlayerFile,
     run: () => spawnSync(process.execPath, [script], { encoding: "utf8" }),
   };
 }
@@ -61,6 +109,20 @@ test("corrige el Gradle de VLC aunque el parche JavaScript ya este aplicado", (t
     fs.readFileSync(files.gradleFile, "utf8"),
     input.replaceAll("proguard-android.txt", "proguard-android-optimize.txt")
   );
+});
+
+test("VLC iOS guarda el subtítulo antes de tener un reproductor y lo carga con la fuente", (t) => {
+  const files = fixture(t);
+  const result = files.run();
+  assert.equal(result.status, 0, result.stderr);
+  const patched = fs.readFileSync(files.iosPlayerFile, "utf8");
+  assert.match(patched, /_subtitleUri = subtitleUri\.length[^;]+;\s+if \(_subtitleUri && _player\)/);
+  assert.match(patched, /_player\.media = \[VLCMedia mediaWithURL:uri\];\s+if \(_subtitleUri\) \{\s+\[_player addPlaybackSlave:_subtitleUri/);
+  assert.match(patched, /applicationDidEnterBackground:\(NSNotification \*\)notification[\s\S]*?\[_player pause\]/);
+  assert.match(patched, /\[\[source objectForKey:@"initType"\] intValue\]/);
+  const second = files.run();
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(fs.readFileSync(files.iosPlayerFile, "utf8"), patched);
 });
 
 test("conserva el parche source de VLC y admite comillas dobles en Gradle", (t) => {
