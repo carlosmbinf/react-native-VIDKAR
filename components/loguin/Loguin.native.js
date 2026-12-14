@@ -9,7 +9,6 @@ import {
     Alert,
     Animated,
     Easing,
-    ImageBackground,
     Keyboard,
     KeyboardAvoidingView,
     NativeModules,
@@ -33,6 +32,10 @@ import { ConfigCollection } from "../collections/collections";
 import { resolveSessionRoute } from "../navigator/sessionRoute";
 import useSystemReducedMotion from "../../hooks/useSystemReducedMotion";
 import LoginAtmosphere from "./LoginAtmosphere.native";
+import LoginCardAura from "./LoginCardAura.native";
+import LoginFieldShell from "./LoginFieldShell.native";
+import LoginSpaceJourney from "./LoginSpaceJourney.native";
+import { markLoginIntroPlayed, shouldPlayLoginIntro } from "./space/loginIntroPolicy";
 import { getLoginPalette, loginScreenStyles as styles } from "./Loguin.styles";
 import LoginRocketFlight from "./LoginRocketFlight.native";
 
@@ -101,7 +104,7 @@ const buildAppleFullName = (fullName) => {
   return Object.values(normalized).some(Boolean) ? normalized : undefined;
 };
 
-const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false }) => {
+const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false, glass = false, revealed = true, launching = false, cardRef, onCardLayout }) => {
   const glowPrimaryProgress = React.useRef(new Animated.Value(0)).current;
   const glowSecondaryProgress = React.useRef(new Animated.Value(0)).current;
   const sheenProgress = React.useRef(new Animated.Value(0)).current;
@@ -182,11 +185,14 @@ const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false
   });
 
   return (
+    <View ref={cardRef} collapsable={false} onLayout={onCardLayout} style={{ position: "relative", width: "100%" }}>
+    {glass ? <LoginCardAura revealed={revealed} launching={launching} reducedMotion={reducedMotion} /> : null}
     <View
       style={[
         styles.blurCard,
         {
-          backgroundColor: "#0B1830",
+          // Con el fondo espacial, el desenfoque real lo dibuja Skia detrás de la tarjeta.
+          backgroundColor: glass ? "rgba(11,24,48,0.34)" : "#0B1830",
           borderColor: palette.blurCardBorder,
         },
       ]}
@@ -195,7 +201,7 @@ const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false
         pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: palette.blurCardOverlay },
+          { backgroundColor: glass ? "rgba(5,10,22,0.36)" : palette.blurCardOverlay },
         ]}
       />
       <Animated.View
@@ -240,6 +246,7 @@ const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false
       />
       {children}
     </View>
+    </View>
   );
 };
 
@@ -264,6 +271,21 @@ const Loguin = ({
   const [appleAuthAvailable, setAppleAuthAvailable] = useState(false);
   const [localLaunching, setLocalLaunching] = useState(false);
   const [redirectFlightCompleted, setRedirectFlightCompleted] = useState(false);
+  // Viaje espacial: una vez por arranque, nunca con sesión activa o restaurándose.
+  const [introPlaying] = useState(() => shouldPlayLoginIntro({
+    reducedMotion: shouldReduceMotion,
+    userId: Meteor.userId(),
+    loggingIn: Boolean(Meteor.loggingIn?.()),
+    hasAuthToken: Boolean(Meteor.getAuthToken?.()),
+  }));
+  const [introRevealed, setIntroRevealed] = useState(() => !introPlaying);
+  const [focusedField, setFocusedField] = useState(null);
+  const [loginError, setLoginError] = useState("");
+  const [shakeKey, setShakeKey] = useState(0);
+  const spaceBridgeRef = React.useRef(null);
+  const screenRef = React.useRef(null);
+  const planetAnchorRef = React.useRef(null);
+  const cardRef = React.useRef(null);
   const redirectedUserIdRef = React.useRef(null);
   const passwordInputRef = React.useRef(null);
   const scrollRef = React.useRef(null);
@@ -294,6 +316,29 @@ const Loguin = ({
   }, []);
   const openPrivacyPolicy = () => WebBrowser.openBrowserAsync(getPrivacyPolicyUrl());
 
+  // La Tierra 3D y el cristal se dibujan en el lienzo de fondo: se miden en coordenadas de pantalla.
+  const measureSpaceTargets = React.useCallback(() => {
+    screenRef.current?.measureInWindow((screenX, screenY) => {
+      planetAnchorRef.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0) {
+          spaceBridgeRef.current?.setEarthAnchor({ x: x - screenX + width / 2, y: y - screenY + height / 2, r: width / 2 });
+        }
+      });
+      cardRef.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0) {
+          spaceBridgeRef.current?.setCard({ x: x - screenX, y: y - screenY, width, height, radius: 28 });
+        }
+      });
+    });
+  }, []);
+  const handleIntroReveal = React.useCallback(() => {
+    setIntroRevealed(true);
+  }, []);
+
+  useEffect(() => {
+    if (introPlaying) markLoginIntroPlayed();
+  }, [introPlaying]);
+
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvent = "keyboardDidHide";
@@ -302,11 +347,13 @@ const Loguin = ({
       revealCredentials();
     });
     const hideSubscription = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    const shownSubscription = Keyboard.addListener("keyboardDidShow", () => measureSpaceTargets());
     return () => {
       showSubscription.remove();
       hideSubscription.remove();
+      shownSubscription.remove();
     };
-  }, [revealCredentials]);
+  }, [measureSpaceTargets, revealCredentials]);
 
   useEffect(() => {
     if (keyboardVisible) revealCredentials();
@@ -513,6 +560,10 @@ const Loguin = ({
     userId,
   ]);
 
+  useEffect(() => {
+    if (userId && !introRevealed) spaceBridgeRef.current?.skip();
+  }, [introRevealed, userId]);
+
   const handleLaunchComplete = React.useCallback(() => {
     if (!userId || Meteor.userId() !== userId) {
       return;
@@ -545,6 +596,7 @@ const Loguin = ({
 
   const handleUsernameChange = (text) => {
     setUsername(text);
+    if (loginError) setLoginError("");
     if (text.toLowerCase() === "change server") {
       setShowServerInput(true);
     }
@@ -596,7 +648,8 @@ const Loguin = ({
         );
       });
     } catch (_error) {
-      Alert.alert("Credenciales incorrectas");
+      setLoginError("Usuario o contraseña incorrectos.");
+      setShakeKey((value) => value + 1);
     } finally {
       setSubmitting(false);
     }
@@ -908,20 +961,29 @@ const Loguin = ({
   };
 
   return (
-    <View style={styles.screen}>
-      <ImageBackground
-        source={require("../files/space-bg-shadowcodex.jpg")}
-        style={styles.backgroundImage}
-        imageStyle={styles.backgroundImageStyle}
-        resizeMode="cover"
+    <View ref={screenRef} collapsable={false} onLayout={measureSpaceTargets} style={[styles.screen, { backgroundColor: "#02050d" }]}>
+      <LoginSpaceJourney
+        playIntro={introPlaying}
+        active={isFocused}
+        reducedMotion={shouldReduceMotion}
+        isLaunching={effectiveIsLaunching}
+        bridgeRef={spaceBridgeRef}
+        earthVisible={!keyboardVisible}
+        onReveal={handleIntroReveal}
       />
-      <View
-        pointerEvents="none"
-        style={[styles.backgroundOverlay, { backgroundColor: palette.backgroundOverlay }]}
-      />
-      <LoginAtmosphere enabled={isFocused && !effectiveIsLaunching} reducedMotion={shouldReduceMotion} />
+      {introRevealed ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: 0.35 }]}>
+          <LoginAtmosphere enabled={isFocused && !effectiveIsLaunching} reducedMotion={shouldReduceMotion} />
+        </View>
+      ) : null}
 
-      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+      <SafeAreaView
+        style={styles.safeArea}
+        edges={["top", "bottom"]}
+        pointerEvents={introRevealed ? "auto" : "none"}
+        accessibilityElementsHidden={!introRevealed}
+        importantForAccessibility={introRevealed ? "auto" : "no-hide-descendants"}
+      >
         <KeyboardAvoidingView
           style={styles.safeArea}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -934,10 +996,15 @@ const Loguin = ({
             keyboardShouldPersistTaps="handled"
             onLayout={() => {
               if (keyboardVisible) revealCredentials();
+              measureSpaceTargets();
             }}
+            onContentSizeChange={measureSpaceTargets}
             onScroll={(event) => {
               scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+              spaceBridgeRef.current?.setScroll(event.nativeEvent.contentOffset.y);
             }}
+            onScrollEndDrag={measureSpaceTargets}
+            onMomentumScrollEnd={measureSpaceTargets}
             scrollEventThrottle={16}
             scrollEnabled={!effectiveIsLaunching}
           >
@@ -949,8 +1016,22 @@ const Loguin = ({
                 reducedMotion={shouldReduceMotion}
                 showRocket={!keyboardVisible}
                 active={isFocused && !keyboardVisible}
+                revealed={introRevealed}
+                shakeKey={shakeKey}
+                spacePlanet
+                planetAnchorRef={planetAnchorRef}
+                onPlanetLayout={measureSpaceTargets}
               >
-                <LoginBlurCard active={isFocused && !effectiveIsLaunching} palette={palette} reducedMotion={shouldReduceMotion}>
+                <LoginBlurCard
+                  active={isFocused && !effectiveIsLaunching}
+                  palette={palette}
+                  reducedMotion={shouldReduceMotion}
+                  glass
+                  revealed={introRevealed}
+                  launching={effectiveIsLaunching}
+                  cardRef={cardRef}
+                  onCardLayout={measureSpaceTargets}
+                >
                   <View style={styles.blurCardContent}>
                     <View style={styles.formHeader}>
                         <View style={styles.loginBrandMark}>
@@ -1023,14 +1104,22 @@ const Loguin = ({
                   <View ref={credentialsRef} collapsable={false}>
                   <View style={styles.fieldsBlock}>
                     <View ref={usernameFieldRef} collapsable={false}>
+                    <LoginFieldShell
+                      focused={focusedField === "username"}
+                      valid={username.trim().length >= 3}
+                      error={Boolean(loginError)}
+                      reducedMotion={shouldReduceMotion}
+                    >
                     <TextInput
                       mode="flat"
                       value={username}
                       onChangeText={handleUsernameChange}
                       onFocus={() => {
                         focusedFieldRef.current = usernameFieldRef.current;
+                        setFocusedField("username");
                         if (keyboardVisible) revealCredentials();
                       }}
+                      onBlur={() => setFocusedField((field) => (field === "username" ? null : field))}
                       onSubmitEditing={handleUsernameSubmit}
                       blurOnSubmit={false}
                       label="Usuario"
@@ -1054,17 +1143,29 @@ const Loguin = ({
                       activeUnderlineColor="transparent"
                       theme={inputTheme}
                     />
+                    </LoginFieldShell>
                     </View>
                     <View ref={passwordFieldRef} collapsable={false}>
+                    <LoginFieldShell
+                      focused={focusedField === "password"}
+                      valid={password.length >= 4}
+                      error={Boolean(loginError)}
+                      reducedMotion={shouldReduceMotion}
+                    >
                     <TextInput
                       ref={passwordInputRef}
                       mode="flat"
                       value={password}
-                      onChangeText={setPassword}
+                      onChangeText={(text) => {
+                        setPassword(text);
+                        if (loginError) setLoginError("");
+                      }}
                       onFocus={() => {
                         focusedFieldRef.current = passwordFieldRef.current;
+                        setFocusedField("password");
                         if (keyboardVisible) revealCredentials();
                       }}
+                      onBlur={() => setFocusedField((field) => (field === "password" ? null : field))}
                       onSubmitEditing={handlePasswordSubmit}
                       label="Contraseña"
                       returnKeyType="done"
@@ -1089,8 +1190,19 @@ const Loguin = ({
                       activeUnderlineColor="transparent"
                       theme={inputTheme}
                     />
+                    </LoginFieldShell>
                     </View>
                   </View>
+
+                    {loginError ? (
+                      <Text
+                        accessibilityRole="alert"
+                        accessibilityLiveRegion="assertive"
+                        style={{ color: "#FCA5A5", fontSize: 13, fontWeight: "600", marginBottom: 10, marginTop: -4, textAlign: "center" }}
+                      >
+                        {loginError}
+                      </Text>
+                    ) : null}
 
                     <Button
                       mode="contained"
@@ -1100,8 +1212,9 @@ const Loguin = ({
                       style={styles.primaryButton}
                       contentStyle={styles.primaryButtonContent}
                       labelStyle={styles.primaryButtonLabel}
-                      buttonColor="#2563EB"
+                      buttonColor={userId ? "#0EA5E9" : "#2563EB"}
                       textColor="#FFFFFF"
+                      icon={userId ? "check-circle" : undefined}
                     >
                       Iniciar sesión
                     </Button>

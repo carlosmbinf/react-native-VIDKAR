@@ -27,6 +27,8 @@ function sessionHarness(t, {
   ...initialProps
 } = {}) {
   const hooks = [];
+  const introPolicy = { play: Boolean(initialProps.playIntro), marked: 0 };
+  delete initialProps.playIntro;
   const listeners = new Map();
   const frames = new Map();
   const replacements = [];
@@ -44,6 +46,7 @@ function sessionHarness(t, {
   let launchCount = 0;
   let wasLaunching = false;
   let tree;
+  let loginBehavior = null;
 
   function slot(kind, initialize) {
     const index = cursor++;
@@ -106,7 +109,10 @@ function sessionHarness(t, {
       return { ready: () => session.loginRouteReady };
     },
     call: unexpected,
-    loginWithPassword: unexpected,
+    loginWithPassword(user, pass, callback) {
+      if (!loginBehavior) unexpected();
+      loginBehavior(user, pass, callback);
+    },
     loginWithToken: unexpected,
     disconnect: unexpected,
   };
@@ -172,6 +178,13 @@ function sessionHarness(t, {
     },
     "../../hooks/useSystemReducedMotion": () => false,
     "./LoginAtmosphere.native": "LoginAtmosphere",
+    "./LoginCardAura.native": "LoginCardAura",
+    "./LoginFieldShell.native": "LoginFieldShell",
+    "./LoginSpaceJourney.native": "LoginSpaceJourney",
+    "./space/loginIntroPolicy": {
+      shouldPlayLoginIntro: () => introPolicy.play,
+      markLoginIntroPlayed: () => { introPolicy.marked += 1; },
+    },
     "./Loguin.styles": { getLoginPalette: () => ({}), loginScreenStyles: {} },
     "./LoginRocketFlight.native": "LoginRocketFlight",
     "../files/space-bg-shadowcodex.jpg": "test-background",
@@ -211,7 +224,9 @@ function sessionHarness(t, {
   });
 
   return {
-    replacements, resolutions, completions, subscriptions, route, flight,
+    replacements, resolutions, completions, subscriptions, route, flight, introPolicy,
+    get tree() { return tree; },
+    setLoginBehavior(next) { loginBehavior = next; },
     get pendingFrames() { return frames.size; },
     get dismissals() { return dismissals; },
     get launchCount() { return launchCount; },
@@ -243,6 +258,12 @@ function sessionHarness(t, {
   };
 }
 
+// Los campos van dentro de LoginFieldShell (marco decorativo); el contenedor medido sigue siendo la View con ref.
+function wraps(node, target) {
+  return node.props.children.some((child) => child === target ||
+    (child?.type === "LoginFieldShell" && child.props.children.includes(target)));
+}
+
 function findNodes(node, predicate) {
   if (Array.isArray(node)) return node.flatMap((child) => findNodes(child, predicate));
   if (!node || typeof node !== "object") return [];
@@ -269,10 +290,10 @@ test("el login horizontal conserva los accesos sociales y desplaza las credencia
   const credentials = findNodes(tree, (node) =>
     node.type === "View" && node.props.ref && findNodes(node, (child) =>
       child.type === "Button" && child.props.children.includes("Iniciar sesión")).length > 0,
-  )[0];
+  ).at(-1);
   const username = findNodes(tree, (node) => node.type === "TextInput" && node.props.label === "Usuario")[0];
   const usernameContainer = findNodes(credentials, (node) =>
-    node.type === "View" && node.props.ref && node.props.children.includes(username),
+    node.type === "View" && node.props.ref && wraps(node, username),
   )[0];
   const offsets = [];
   scroll.props.ref.current = {
@@ -290,7 +311,7 @@ test("el login horizontal conserva los accesos sociales y desplaza las credencia
   assert.ok(buttons().includes("Entrar con Apple"));
   const password = findNodes(tree, (node) => node.type === "TextInput" && node.props.label === "Contraseña")[0];
   const passwordContainer = findNodes(tree, (node) =>
-    node.type === "View" && node.props.ref && node.props.children.includes(password),
+    node.type === "View" && node.props.ref && wraps(node, password),
   )[0];
   passwordContainer.props.ref.current = { measureInWindow: (callback) => callback(0, 300, 320, 52) };
   scroll.props.ref.current.measureInWindow = (callback) => callback(0, 0, 390, 100);
@@ -468,4 +489,81 @@ test("un snapshot nuevo del mismo usuario tampoco debe repetir vuelo ni navegaci
   assert.equal(harness.pendingFrames, 0);
   assert.deepEqual(harness.completions, [[user._id]]);
   assert.deepEqual(harness.replacements, [harness.route]);
+});
+test("el viaje espacial oculta e inhabilita el formulario hasta la revelación y se marca una sola vez", (t) => {
+  const harness = sessionHarness(t, { playIntro: true });
+  let tree = harness.render();
+  const safeArea = () => findNodes(tree, (node) => node.type === "SafeAreaView")[0];
+  const journey = () => findNodes(tree, (node) => node.type === "LoginSpaceJourney")[0];
+  assert.equal(journey().props.playIntro, true);
+  assert.equal(safeArea().props.pointerEvents, "none");
+  assert.equal(safeArea().props.importantForAccessibility, "no-hide-descendants");
+  assert.equal(harness.flight().revealed, false);
+  assert.equal(findNodes(tree, (node) => node.type === "LoginAtmosphere").length, 0);
+  assert.equal(harness.introPolicy.marked, 1);
+
+  journey().props.onReveal();
+  tree = harness.render();
+  assert.equal(safeArea().props.pointerEvents, "auto");
+  assert.equal(harness.flight().revealed, true);
+  assert.equal(findNodes(tree, (node) => node.type === "LoginAtmosphere").length, 1);
+  assert.equal(harness.introPolicy.marked, 1);
+});
+
+test("sin viaje, el login aparece de inmediato con la Tierra 3D y el cristal", (t) => {
+  const harness = sessionHarness(t);
+  const tree = harness.render();
+  const journey = findNodes(tree, (node) => node.type === "LoginSpaceJourney")[0];
+  assert.equal(journey.props.playIntro, false);
+  assert.equal(harness.flight().revealed, true);
+  assert.equal(harness.flight().spacePlanet, true);
+  assert.equal(harness.introPolicy.marked, 0);
+  assert.equal(findNodes(tree, (node) => node.type === "ImageBackground").length, 0);
+});
+
+test("una sesión que aparece durante el viaje lo salta sin esperar", (t) => {
+  const harness = sessionHarness(t, { playIntro: true });
+  let tree = harness.render();
+  let skips = 0;
+  const journey = findNodes(tree, (node) => node.type === "LoginSpaceJourney")[0];
+  journey.props.bridgeRef.current = { skip: () => { skips += 1; } };
+  harness.setSession({ userId: "user-1", user: { _id: "user-1" } });
+  tree = harness.render();
+  assert.equal(skips, 1);
+});
+
+test("credenciales incorrectas muestran error en línea, sacuden la tarjeta y no abren alertas", async (t) => {
+  const harness = sessionHarness(t);
+  let tree = harness.render();
+  harness.setLoginBehavior((_user, _pass, callback) => callback(new Error("denied")));
+  const loginButton = () => findNodes(tree, (node) =>
+    node.type === "Button" && node.props.children.includes("Iniciar sesión"))[0];
+  assert.equal(harness.flight().shakeKey, 0);
+  await loginButton().props.onPress();
+  tree = harness.render();
+  const alerts = findNodes(tree, (node) => node.type === "Text" && node.props.accessibilityRole === "alert");
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].props.children.join(""), /incorrectos/);
+  assert.equal(harness.flight().shakeKey, 1);
+  const shells = findNodes(tree, (node) => node.type === "LoginFieldShell");
+  assert.equal(shells.length, 2);
+  assert.ok(shells.every((shell) => shell.props.error === true));
+
+  const username = findNodes(tree, (node) => node.type === "TextInput" && node.props.label === "Usuario")[0];
+  username.props.onChangeText("nuevo");
+  tree = harness.render();
+  assert.equal(findNodes(tree, (node) => node.type === "Text" && node.props.accessibilityRole === "alert").length, 0);
+});
+
+test("el foco de cada campo ilumina solo su marco", (t) => {
+  const harness = sessionHarness(t);
+  let tree = harness.render();
+  const field = (label) => findNodes(tree, (node) => node.type === "TextInput" && node.props.label === label)[0];
+  const shells = () => findNodes(tree, (node) => node.type === "LoginFieldShell");
+  field("Contraseña").props.onFocus();
+  tree = harness.render();
+  assert.deepEqual(shells().map((shell) => shell.props.focused), [false, true]);
+  field("Contraseña").props.onBlur();
+  tree = harness.render();
+  assert.deepEqual(shells().map((shell) => shell.props.focused), [false, false]);
 });

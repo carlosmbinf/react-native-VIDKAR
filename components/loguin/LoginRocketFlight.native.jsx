@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import * as Haptics from "expo-haptics";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
@@ -9,6 +10,7 @@ import Animated, {
   useSharedValue,
   withSequence,
   withRepeat,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -21,7 +23,85 @@ const EASE_ANTICIPATION = Easing.out(Easing.quad);
 const EASE_BOOST = Easing.bezier(0.22, 1, 0.36, 1);
 const EASE_FLIGHT = Easing.in(Easing.quad);
 
-function RocketIllustration({ isLaunching = false, reducedMotion = false, active = true }) {
+// Llama en capas: núcleo blanco, cuerpo cian y penacho azul; parpadea con dos
+// frecuencias no múltiplos para que nunca se vea un bucle mecánico.
+function RocketFlame({ active, isLaunching, reducedMotion }) {
+  const flicker = useSharedValue(0);
+  const thrust = useSharedValue(0);
+  useEffect(() => {
+    cancelAnimation(flicker);
+    flicker.set(0);
+    if (!active || reducedMotion) return undefined;
+    flicker.set(withRepeat(withTiming(1, {
+      duration: 1170,
+      easing: Easing.linear,
+      reduceMotion: ReduceMotion.Never,
+    }), -1, false, undefined, ReduceMotion.Never));
+    return () => cancelAnimation(flicker);
+  }, [active, flicker, reducedMotion]);
+  useEffect(() => {
+    thrust.set(withTiming(isLaunching ? 1 : 0, {
+      duration: reducedMotion ? 0 : 260,
+      easing: EASE_ANTICIPATION,
+      reduceMotion: ReduceMotion.Never,
+    }));
+  }, [isLaunching, reducedMotion, thrust]);
+
+  const plumeStyle = useAnimatedStyle(() => {
+    const phase = flicker.get() * Math.PI * 2;
+    const wobble = Math.sin(phase * 3) * 0.06 + Math.sin(phase * 7 + 1.3) * 0.04;
+    return {
+      opacity: 0.82 + Math.sin(phase * 5) * 0.08 + thrust.get() * 0.1,
+      transform: [{ scaleY: 1 + wobble + thrust.get() * 0.55 }, { scaleX: 1 - wobble * 0.5 + thrust.get() * 0.12 }],
+    };
+  });
+  const coreStyle = useAnimatedStyle(() => {
+    const phase = flicker.get() * Math.PI * 2;
+    return {
+      opacity: 0.9 + Math.sin(phase * 11) * 0.1,
+      transform: [{ scaleY: 1 + Math.sin(phase * 9 + 0.4) * 0.08 + thrust.get() * 0.35 }],
+    };
+  });
+
+  return (
+    <View pointerEvents="none" style={styles.flameAnchor}>
+      <Animated.View style={[styles.flameLayer, plumeStyle]}>
+        <Svg width="44" height="80" viewBox="-22 0 44 80">
+          <Defs>
+            <LinearGradient id="vkPlume" x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0" stopColor="#bff6ff" stopOpacity="0.95" />
+              <Stop offset="0.3" stopColor="#38bdf8" stopOpacity="0.85" />
+              <Stop offset="0.7" stopColor="#2563eb" stopOpacity="0.35" />
+              <Stop offset="1" stopColor="#1d4ed8" stopOpacity="0" />
+            </LinearGradient>
+            <RadialGradient id="vkFlameGlow" cx="50%" cy="22%" rx="50%" ry="45%">
+              <Stop offset="0" stopColor="#7dd3fc" stopOpacity="0.55" />
+              <Stop offset="1" stopColor="#1d4ed8" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Ellipse cx="0" cy="20" rx="21" ry="22" fill="url(#vkFlameGlow)" />
+          <Path d="M-12 0 Q-20 30 -6 58 Q0 74 6 58 Q20 30 12 0Z" fill="url(#vkPlume)" />
+        </Svg>
+      </Animated.View>
+      <Animated.View style={[styles.flameLayer, coreStyle]}>
+        <Svg width="44" height="80" viewBox="-22 0 44 80">
+          <Defs>
+            <LinearGradient id="vkCore" x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0" stopColor="#ffffff" />
+              <Stop offset="0.55" stopColor="#d9fbff" stopOpacity="0.9" />
+              <Stop offset="1" stopColor="#7dd3fc" stopOpacity="0" />
+            </LinearGradient>
+          </Defs>
+          <Path d="M-6 0 Q-9 18 -2 34 Q0 40 2 34 Q9 18 6 0Z" fill="url(#vkCore)" />
+          <Ellipse cx="0" cy="9" rx="2.6" ry="1.6" fill="#ffffff" opacity="0.8" />
+          <Ellipse cx="0" cy="19" rx="2" ry="1.2" fill="#e0f2fe" opacity="0.6" />
+        </Svg>
+      </Animated.View>
+    </View>
+  );
+}
+
+function RocketIllustration({ isLaunching = false, reducedMotion = false, active = true, spacePlanet = false, onPlanetLayout, planetAnchorRef }) {
   const flameBoost = useSharedValue(1);
   const hover = useSharedValue(0);
   useEffect(() => {
@@ -79,6 +159,9 @@ function RocketIllustration({ isLaunching = false, reducedMotion = false, active
 
   return (
     <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.hero}>
+      {spacePlanet ? (
+        <View ref={planetAnchorRef} collapsable={false} onLayout={onPlanetLayout} style={styles.planetAnchor} />
+      ) : null}
       <Animated.View style={[styles.heroPlanet, orbitStyle]}>
         <Svg width="330" height="164" viewBox="0 0 330 164">
           <Defs>
@@ -97,19 +180,25 @@ function RocketIllustration({ isLaunching = false, reducedMotion = false, active
               <Stop offset="1" stopColor="#10223f" />
             </LinearGradient>
           </Defs>
-          <Ellipse cx="174" cy="93" rx="159" ry="70" fill="url(#vkGlow)" />
-          <G transform="rotate(-12 165 101)">
-            <Ellipse cx="165" cy="101" rx="156" ry="35" fill="none" stroke="#348bff" strokeOpacity="0.36" strokeWidth="7" />
-            <Ellipse cx="165" cy="101" rx="156" ry="35" fill="none" stroke="#70ddff" strokeWidth="1.8" />
-          </G>
-          <Circle cx="168" cy="139" r="63" fill="url(#vkPlanet)" stroke="#6cd9ff" strokeWidth="1.5" />
-          <G fill="none" stroke="#7ddaff" strokeOpacity="0.38">
-            <Ellipse cx="168" cy="139" rx="31" ry="63" />
-            <Ellipse cx="168" cy="139" rx="51" ry="63" />
-            <Ellipse cx="168" cy="139" rx="61" ry="21" />
-            <Path d="M112 110 Q168 136 224 110 M115 155 Q168 129 221 155" />
-          </G>
-          {[[23,29],[79,15],[123,37],[282,22],[307,85],[44,123],[267,126]].map(([x,y],i)=><Circle key={i} cx={x} cy={y} r={i%2 ? 1.5 : 2.5} fill="#b7efff" opacity={0.8} />)}
+          {spacePlanet ? null : <Ellipse cx="174" cy="93" rx="159" ry="70" fill="url(#vkGlow)" />}
+          {spacePlanet ? null : (
+            <G transform="rotate(-12 165 101)">
+              <Ellipse cx="165" cy="101" rx="156" ry="35" fill="none" stroke="#348bff" strokeOpacity="0.36" strokeWidth="7" />
+              <Ellipse cx="165" cy="101" rx="156" ry="35" fill="none" stroke="#70ddff" strokeWidth="1.8" />
+            </G>
+          )}
+          {spacePlanet ? null : (
+            <>
+              <Circle cx="168" cy="139" r="63" fill="url(#vkPlanet)" stroke="#6cd9ff" strokeWidth="1.5" />
+              <G fill="none" stroke="#7ddaff" strokeOpacity="0.38">
+                <Ellipse cx="168" cy="139" rx="31" ry="63" />
+                <Ellipse cx="168" cy="139" rx="51" ry="63" />
+                <Ellipse cx="168" cy="139" rx="61" ry="21" />
+                <Path d="M112 110 Q168 136 224 110 M115 155 Q168 129 221 155" />
+              </G>
+            </>
+          )}
+          {spacePlanet ? null : [[23,29],[79,15],[123,37],[282,22],[307,85],[44,123],[267,126]].map(([x,y],i)=><Circle key={i} cx={x} cy={y} r={i%2 ? 1.5 : 2.5} fill="#b7efff" opacity={0.8} />)}
           <G transform="translate(40 75) rotate(-10)">
             <Rect width="47" height="48" rx="12" fill="url(#vkTile)" stroke="#73caff" />
             <Rect x="15" y="8" width="17" height="31" rx="4" fill="none" stroke="#d8f5ff" strokeWidth="2.5" />
@@ -122,6 +211,7 @@ function RocketIllustration({ isLaunching = false, reducedMotion = false, active
         </Svg>
       </Animated.View>
       <Animated.View style={[styles.rocketIllustration, rocketStyle]}>
+        <RocketFlame active={active} isLaunching={isLaunching} reducedMotion={reducedMotion} />
         <Svg width="132" height="152" viewBox="0 0 120 140">
           <Defs>
             <LinearGradient id="vkMetal" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -135,15 +225,8 @@ function RocketIllustration({ isLaunching = false, reducedMotion = false, active
               <Stop offset="0.45" stopColor="#247aff" />
               <Stop offset="1" stopColor="#11266e" />
             </LinearGradient>
-            <LinearGradient id="vkJet" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop offset="0" stopColor="#e7ffff" />
-              <Stop offset="0.35" stopColor="#46ddff" />
-              <Stop offset="1" stopColor="#1669ff" stopOpacity="0" />
-            </LinearGradient>
           </Defs>
           <G transform="translate(61 54) rotate(24)">
-            <Path d="M-12 27 Q-24 62 0 83 Q24 62 12 27Z" fill="url(#vkJet)" />
-            <Path d="M-5 28 Q-9 49 0 59 Q9 49 5 28Z" fill="#e6ffff" />
             <Path d="M-17 10Q-35 16-35 37L-12 25 M17 10Q35 16 35 37L12 25" fill="url(#vkBlue)" stroke="#72b6ff" />
             <Path d="M0-44Q-28-18-20 17L-13 30H13L20 17Q28-18 0-44Z" fill="url(#vkMetal)" stroke="#b0d9ff" strokeWidth="1" />
             <Path d="M0-44Q-14-32-19-19Q0-11 19-19Q14-32 0-44Z" fill="url(#vkBlue)" />
@@ -164,6 +247,11 @@ export default function LoginRocketFlight({
   reducedMotion = false,
   showRocket = true,
   active = true,
+  revealed = true,
+  shakeKey = 0,
+  spacePlanet = false,
+  onPlanetLayout,
+  planetAnchorRef,
 }) {
   const { height, width } = useWindowDimensions();
   const completionRef = React.useRef(onLaunchComplete);
@@ -181,14 +269,33 @@ export default function LoginRocketFlight({
     completionRef.current?.();
   }, []);
   const cardEntranceProgress = useSharedValue(reducedMotion ? 1 : 0);
+  // Si el formulario espera al viaje espacial, su entrada es más larga y teatral.
+  const revealedLateRef = React.useRef(!revealed);
+  const lateEntrance = revealedLateRef.current;
   const flightOpacity = useSharedValue(1);
   const flightTranslateX = useSharedValue(0);
   const flightTranslateY = useSharedValue(0);
   const flightRotateDeg = useSharedValue(0);
   const flightScale = useSharedValue(1);
+  const presence = useSharedValue(revealed ? 1 : 0);
+  const shakeX = useSharedValue(0);
 
   useEffect(() => {
     cancelAnimation(cardEntranceProgress);
+
+    if (!revealed) {
+      cardEntranceProgress.set(0);
+      presence.set(0);
+      return undefined;
+    }
+
+    if (presence.get() < 1) {
+      presence.set(withTiming(1, {
+        duration: reducedMotion ? 160 : 420,
+        easing: EASE_OUT,
+        reduceMotion: ReduceMotion.Never,
+      }));
+    }
 
     if (reducedMotion) {
       cardEntranceProgress.set(
@@ -201,7 +308,7 @@ export default function LoginRocketFlight({
     } else {
       cardEntranceProgress.set(
         withTiming(1, {
-          duration: 320,
+          duration: lateEntrance ? 620 : 320,
           easing: EASE_OUT,
           reduceMotion: ReduceMotion.Never,
         }),
@@ -209,7 +316,22 @@ export default function LoginRocketFlight({
     }
 
     return () => cancelAnimation(cardEntranceProgress);
-  }, [cardEntranceProgress, reducedMotion]);
+  }, [cardEntranceProgress, lateEntrance, presence, reducedMotion, revealed]);
+
+  // Error de credenciales: sacudida corta con muelle amortiguado y vibración de error.
+  useEffect(() => {
+    if (!shakeKey) return undefined;
+    Haptics.notificationAsync?.(Haptics.NotificationFeedbackType?.Error).catch?.(() => {});
+    if (reducedMotion) return undefined;
+    cancelAnimation(shakeX);
+    shakeX.set(withSequence(
+      withTiming(-11, { duration: 55, reduceMotion: ReduceMotion.Never }),
+      withTiming(9, { duration: 70, reduceMotion: ReduceMotion.Never }),
+      withTiming(-6, { duration: 65, reduceMotion: ReduceMotion.Never }),
+      withSpring(0, { damping: 9, stiffness: 420, reduceMotion: ReduceMotion.Never }),
+    ));
+    return () => cancelAnimation(shakeX);
+  }, [reducedMotion, shakeKey, shakeX]);
 
   useEffect(() => {
     const run = ++flightRunRef.current;
@@ -309,14 +431,15 @@ export default function LoginRocketFlight({
     return {
       opacity: 0.12 + entrance * 0.88,
       transform: [
-        { translateY: reducedMotion ? 0 : (1 - entrance) * 18 },
-        { scale: reducedMotion ? 1 : 0.97 + entrance * 0.03 },
+        { translateY: reducedMotion ? 0 : (1 - entrance) * (lateEntrance ? 42 : 18) },
+        { scale: reducedMotion ? 1 : (lateEntrance ? 0.92 + entrance * 0.08 : 0.97 + entrance * 0.03) },
+        { translateX: shakeX.get() },
       ],
     };
-  }, [reducedMotion]);
+  }, [lateEntrance, reducedMotion]);
 
   const flightStyle = useAnimatedStyle(() => ({
-    opacity: flightOpacity.get(),
+    opacity: flightOpacity.get() * presence.get(),
     transform: [
       { translateX: flightTranslateX.get() },
       { translateY: flightTranslateY.get() },
@@ -330,14 +453,17 @@ export default function LoginRocketFlight({
   return (
     <Animated.View
       collapsable={false}
-      pointerEvents={isLaunching ? "none" : "auto"}
+      pointerEvents={isLaunching || !revealed ? "none" : "auto"}
       style={[styles.container, flightStyle]}
     >
       {showRocket || isLaunching ? (
         <RocketIllustration
           isLaunching={isLaunching}
           reducedMotion={reducedMotion}
-          active={active}
+          active={active && revealed}
+          spacePlanet={spacePlanet}
+          onPlanetLayout={onPlanetLayout}
+          planetAnchorRef={planetAnchorRef}
         />
       ) : null}
       <Animated.View style={[styles.card, cardAnimatedStyle]}>
@@ -368,6 +494,32 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   heroPlanet: { position: "absolute", bottom: 0, alignSelf: "center" },
+  // Mismo círculo que el planeta SVG (cx 168, cy 139, r 63 en 330×164 anclado abajo).
+  planetAnchor: {
+    position: "absolute",
+    top: 68,
+    left: "50%",
+    marginLeft: -60,
+    width: 126,
+    height: 126,
+  },
+  flameAnchor: {
+    position: "absolute",
+    left: 54.6 - 22,
+    top: 87.5 - 4,
+    width: 44,
+    height: 80,
+    transform: [{ rotate: "24deg" }],
+    transformOrigin: "22px 4px",
+  },
+  flameLayer: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    width: 44,
+    height: 80,
+    transformOrigin: "22px 0px",
+  },
   rocketIllustration: {
     position: "absolute",
     top: 0,

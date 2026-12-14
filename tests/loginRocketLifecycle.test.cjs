@@ -122,6 +122,7 @@ function flightHarness() {
       return animation;
     },
     withSequence: (...steps) => ({ kind: "sequence", steps }),
+    withSpring: (toValue, config) => ({ kind: "spring", toValue, config }),
     cancelAnimation(value) {
       cancelled.push(value);
       value.animation = null;
@@ -138,6 +139,10 @@ function flightHarness() {
       __esModule: true, default: "Svg", Circle: "Circle", G: "G", Path: "Path",
     },
     "react-native-reanimated": reanimated,
+    "expo-haptics": {
+      notificationAsync: async () => {},
+      NotificationFeedbackType: { Error: "error" },
+    },
     "react-native-worklets": {
       scheduleOnRN: (callback, ...args) => rnQueue.push(() => callback(...args)),
     },
