@@ -23,6 +23,11 @@ import { LOGIN_ROCKET_LAUNCH_DURATION_MS } from "./LoginRocketFlight.native";
 const SKIP_TO = JOURNEY.settleStart - 0.15;
 const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
 const timing = (duration, easing = EASE_OUT) => ({ duration, easing, reduceMotion: ReduceMotion.Never });
+const FALLBACK_BACKGROUND = "#02050d";
+
+function reportDrawError(message) {
+  console.warn("[LoginSpaceJourney] Se desactivó el fondo 3D:", message);
+}
 
 function Caption({ caption, bottom }) {
   const progress = useSharedValue(0);
@@ -78,6 +83,8 @@ export default function LoginSpaceJourney({
   const scroll = useSharedValue(0);
   const glass = useSharedValue(playIntro ? 0 : 1);
   const launch = useSharedValue(0);
+  // Un error de dibujo en el hilo de UI cerraría la app en Release: se degrada a fondo liso.
+  const drawFailed = useSharedValue(false);
   const earthAlpha = useSharedValue(earthVisible ? 1 : 0);
 
   const revealRef = React.useRef(onReveal);
@@ -191,7 +198,18 @@ export default function LoginSpaceJourney({
       motion: reducedMotion ? 0 : 1,
       streak: launch.get() * 26,
     };
-    return createPicture((canvas) => drawSpace(canvas, view, data, effect, scene), { x: 0, y: 0, width: view.width, height: view.height });
+    return createPicture((canvas) => {
+      if (!drawFailed.get() && effect) {
+        try {
+          drawSpace(canvas, view, data, effect, scene);
+          return;
+        } catch (error) {
+          drawFailed.set(true);
+          scheduleOnRN(reportDrawError, String(error?.message ?? error));
+        }
+      }
+      canvas.drawColor(Skia.Color(FALLBACK_BACKGROUND));
+    }, { x: 0, y: 0, width: view.width, height: view.height });
   });
 
   const skipStyle = useAnimatedStyle(() => ({

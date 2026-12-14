@@ -1,5 +1,7 @@
 // Dibujo del viaje espacial sobre un SkCanvas. Corre como worklet dentro de
 // createPicture en el hilo de UI; no toca estado de React.
+// En Skia 2.x SkPath es inmutable: los trazos se construyen con Skia.PathBuilder
+// y se dibujan con builder.build().
 import { BlendMode, ClipOp, PaintStyle, PointMode, Skia, StrokeCap, TileMode } from "@shopify/react-native-skia";
 
 import {
@@ -28,6 +30,12 @@ import {
 } from "./spaceJourneyModel";
 
 const ALPHA_LEVELS = [0.3, 0.58, 0.92];
+
+// Alfa como texto fijo: evita notación científica (1e-7) dentro de rgba().
+function fmtAlpha(value) {
+  "worklet";
+  return clamp(value).toFixed(3);
+}
 
 function glow(canvas, x, y, r, colors, positions, plus = true) {
   "worklet";
@@ -79,9 +87,9 @@ function drawGalaxy(canvas, view, t, data) {
     canvas.translate(core[0], core[1]);
     canvas.scale(1, clamp(Math.abs(cam.f[1]) + 0.25, 0.3, 1));
     glow(canvas, 0, 0, 380 * core[2], [
-      `rgba(255,214,160,${0.55 * fade})`,
-      `rgba(255,170,110,${0.18 * fade})`,
-      `rgba(120,140,255,${0.06 * fade})`,
+      `rgba(255,214,160,${fmtAlpha(0.55 * fade)})`,
+      `rgba(255,170,110,${fmtAlpha(0.18 * fade)})`,
+      `rgba(120,140,255,${fmtAlpha(0.06 * fade)})`,
       "rgba(80,100,255,0)",
     ], [0, 0.2, 0.6, 1]);
     canvas.restore();
@@ -128,9 +136,9 @@ function drawGalaxy(canvas, view, t, data) {
 function drawSun(canvas, x, y, r, alpha, t) {
   "worklet";
   if (alpha <= 0) return;
-  glow(canvas, x, y, r * 11, [`rgba(255,170,80,${0.3 * alpha})`, `rgba(255,120,40,${0.1 * alpha})`, "rgba(255,90,20,0)"], [0, 0.25, 1]);
+  glow(canvas, x, y, r * 11, [`rgba(255,170,80,${fmtAlpha(0.3 * alpha)})`, `rgba(255,120,40,${fmtAlpha(0.1 * alpha)})`, "rgba(255,90,20,0)"], [0, 0.25, 1]);
   const flicker = 1 + Math.sin(t * 7) * 0.03 + Math.sin(t * 13.3) * 0.02;
-  glow(canvas, x, y, r * 2.6 * flicker, [`rgba(255,240,200,${0.95 * alpha})`, `rgba(255,190,90,${0.45 * alpha})`, "rgba(255,140,40,0)"], [0, 0.4, 1]);
+  glow(canvas, x, y, r * 2.6 * flicker, [`rgba(255,240,200,${fmtAlpha(0.95 * alpha)})`, `rgba(255,190,90,${fmtAlpha(0.45 * alpha)})`, "rgba(255,140,40,0)"], [0, 0.4, 1]);
   const ray = Skia.Paint();
   ray.setBlendMode(BlendMode.Plus);
   for (let k = 0; k < 14; k += 1) {
@@ -139,13 +147,13 @@ function drawSun(canvas, x, y, r, alpha, t) {
     const ex = x + Math.cos(a) * len;
     const ey = y + Math.sin(a) * len;
     const w = r * 0.14;
-    const path = Skia.Path.Make();
+    const path = Skia.PathBuilder.Make();
     path.moveTo(x - Math.sin(a) * w, y + Math.cos(a) * w);
     path.lineTo(ex, ey);
     path.lineTo(x + Math.sin(a) * w, y - Math.cos(a) * w);
     path.close();
-    ray.setShader(Skia.Shader.MakeLinearGradient({ x, y }, { x: ex, y: ey }, [Skia.Color(`rgba(255,220,160,${0.35 * alpha})`), Skia.Color("rgba(255,200,120,0)")], null, TileMode.Clamp));
-    canvas.drawPath(path, ray);
+    ray.setShader(Skia.Shader.MakeLinearGradient({ x, y }, { x: ex, y: ey }, [Skia.Color(`rgba(255,220,160,${fmtAlpha(0.35 * alpha)})`), Skia.Color("rgba(255,200,120,0)")], null, TileMode.Clamp));
+    canvas.drawPath(path.build(), ray);
   }
   const disc = Skia.Paint();
   disc.setAlphaf(alpha);
@@ -163,12 +171,12 @@ function drawLensFlare(canvas, view, x, y, alpha) {
   paint.setBlendMode(BlendMode.Plus);
   for (let i = 0; i < ghosts.length; i += 1) {
     const [k, s, rgb, a] = ghosts[i];
-    paint.setColor(Skia.Color(`rgba(${rgb},${a * alpha})`));
+    paint.setColor(Skia.Color(`rgba(${rgb},${fmtAlpha(a * alpha)})`));
     canvas.drawCircle(x + dx * k, y + dy * k, s, paint);
   }
   const streak = Skia.Paint();
   streak.setBlendMode(BlendMode.Plus);
-  streak.setShader(Skia.Shader.MakeLinearGradient({ x: x - 170, y }, { x: x + 170, y }, ["rgba(140,200,255,0)", `rgba(200,230,255,${0.5 * alpha})`, "rgba(140,200,255,0)"].map((c) => Skia.Color(c)), [0, 0.5, 1], TileMode.Clamp));
+  streak.setShader(Skia.Shader.MakeLinearGradient({ x: x - 170, y }, { x: x + 170, y }, ["rgba(140,200,255,0)", `rgba(200,230,255,${fmtAlpha(0.5 * alpha)})`, "rgba(140,200,255,0)"].map((c) => Skia.Color(c)), [0, 0.5, 1], TileMode.Clamp));
   canvas.drawRect(Skia.XYWHRect(x - 170, y - 0.8, 340, 1.6), streak);
 }
 
@@ -196,7 +204,7 @@ function drawPlanet(canvas, effect, planet, x, y, r, rot, light, alpha) {
     halo.setBlendMode(BlendMode.Plus);
     halo.setShader(Skia.Shader.MakeTwoPointConicalGradient(
       { x, y }, r * 0.9, { x, y }, r * 1.32,
-      [`rgba(${rgb},0)`, `rgba(${rgb},${0.38 * alpha})`, `rgba(${rgb},0)`].map((c) => Skia.Color(c)),
+      [`rgba(${rgb},0)`, `rgba(${rgb},${fmtAlpha(0.38 * alpha)})`, `rgba(${rgb},0)`].map((c) => Skia.Color(c)),
       [0, 0.22, 1], TileMode.Clamp,
     ));
     canvas.drawCircle(x, y, r * 1.32, halo);
@@ -224,7 +232,7 @@ function drawRing(canvas, view, cam, center, rad, centerDepth, front, alpha) {
       const q2 = project(view, cam, point(a1, r1));
       const q3 = project(view, cam, point(a0, r1));
       if (!q0 || !q1 || !q2 || !q3) continue;
-      const path = Skia.Path.Make();
+      const path = Skia.PathBuilder.Make();
       path.moveTo(q0[0], q0[1]);
       path.lineTo(q1[0], q1[1]);
       path.lineTo(q2[0], q2[1]);
@@ -232,7 +240,7 @@ function drawRing(canvas, view, cam, center, rad, centerDepth, front, alpha) {
       path.close();
       paint.setColor(Skia.Color(color));
       paint.setAlphaf(alpha);
-      canvas.drawPath(path, paint);
+      canvas.drawPath(path.build(), paint);
     }
   }
 }
@@ -288,7 +296,7 @@ function drawSolar(canvas, view, t, data, effect, scene) {
     orbitPaint.setColor(Skia.Color("#93c5fd"));
     orbitPaint.setAlphaf(0.22 * fade * (1 - clamp((s.progress - 0.65) / 0.3)));
     for (let i = 0; i < PLANETS.length; i += 1) {
-      const path = Skia.Path.Make();
+      const path = Skia.PathBuilder.Make();
       let drawing = false;
       for (let q = 0; q <= 120; q += 1) {
         const a = (q / 120) * Math.PI * 2;
@@ -303,7 +311,7 @@ function drawSolar(canvas, view, t, data, effect, scene) {
           drawing = true;
         }
       }
-      canvas.drawPath(path, orbitPaint);
+      canvas.drawPath(path.build(), orbitPaint);
     }
     const belt = [];
     const { a, r, y } = data.belt;
@@ -382,11 +390,11 @@ export function drawSpace(canvas, view, data, effect, scene) {
   const settle = settleProgress(t);
   if (settle > 0) {
     // Luz cálida fuera de cuadro que justifica la iluminación de la Tierra.
-    glow(canvas, -view.width * 0.1, view.height * 0.02, view.width * 0.9, [`rgba(255,190,120,${0.16 * settle})`, "rgba(255,160,90,0)"], [0, 1]);
+    glow(canvas, -view.width * 0.1, view.height * 0.02, view.width * 0.9, [`rgba(255,190,120,${fmtAlpha(0.16 * settle)})`, "rgba(255,160,90,0)"], [0, 1]);
   }
   const flash = flashAmount(t);
   if (flash > 0) {
-    glow(canvas, view.cx, view.cy, Math.max(view.width, view.height) * 0.62, [`rgba(255,240,215,${0.75 * flash})`, `rgba(255,200,140,${0.38 * flash})`, "rgba(255,170,90,0)"], [0, 0.35, 1]);
+    glow(canvas, view.cx, view.cy, Math.max(view.width, view.height) * 0.62, [`rgba(255,240,215,${fmtAlpha(0.75 * flash)})`, `rgba(255,200,140,${fmtAlpha(0.38 * flash)})`, "rgba(255,170,90,0)"], [0, 0.35, 1]);
   }
   drawGlassBackdrop(canvas, scene.card, scene.glass);
   const vignette = Skia.Paint();

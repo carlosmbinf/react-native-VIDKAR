@@ -138,6 +138,21 @@ test("el sombreador de planetas compila en Skia y pinta una esfera iluminada", a
   surface.delete();
 });
 
+test("el dibujo solo usa métodos que existen en React Native Skia 2.14", () => {
+  const draw = fs.readFileSync(path.join(root, "components/loguin/space/drawSpace.js"), "utf8");
+  assert.doesNotMatch(draw, /Skia\.Path\.Make\(/, "SkPath es inmutable en Skia 2.x");
+  const skiaSource = (file) => fs.readFileSync(path.join(root, "node_modules/@shopify/react-native-skia/src/skia/types", file), "utf8");
+  const builder = skiaSource("Path/PathBuilder.ts");
+  for (const method of ["moveTo", "lineTo", "close", "build"]) {
+    assert.match(builder, new RegExp(`\\b${method}\\(`), `PathBuilder.${method}`);
+  }
+  const paint = skiaSource("Paint/Paint.ts");
+  for (const method of draw.match(/paint\w*\.set\w+|\b(?:ray|disc|halo|layer|bg|vignette|streak|orbitPaint|beltPaint)\.set\w+/gi) || []) {
+    const name = method.split(".")[1];
+    assert.match(paint, new RegExp(`\\b${name}\\b`), `SkPaint.${name}`);
+  }
+});
+
 test("la escena completa se dibuja con Skia en cada fase sin errores", async () => {
   const CK = await getCanvasKit();
   const color = (value) => {
@@ -162,7 +177,20 @@ test("la escena completa se dibuja con Skia en cada fase sin errores", async () 
       MakeTwoPointConicalGradient: (a, r0, b, r1, colors, positions, mode) =>
         CK.Shader.MakeTwoPointConicalGradient(point(a), r0, point(b), r1, list(colors), list(positions), mode),
     },
-    Path: { Make: () => new CK.PathBuilder() },
+    // Igual que React Native Skia 2.x: SkPath es inmutable y solo PathBuilder acepta moveTo/lineTo.
+    Path: { Make: () => Object.freeze({ immutablePath: true }) },
+    PathBuilder: {
+      // CanvasKit llama snapshot() a lo que React Native Skia llama build().
+      Make: () => {
+        const builder = new CK.PathBuilder();
+        return {
+          moveTo(x, y) { builder.moveTo(x, y); return this; },
+          lineTo(x, y) { builder.lineTo(x, y); return this; },
+          close() { builder.close(); return this; },
+          build: () => builder.snapshot(),
+        };
+      },
+    },
     XYWHRect: CK.XYWHRect,
     RRectXY: CK.RRectXY,
     ImageFilter: { MakeBlur: (x, y, mode, input) => CK.ImageFilter.MakeBlur(x, y, mode, input) },
@@ -191,7 +219,12 @@ test("la escena completa se dibuja con Skia en cada fase sin errores", async () 
       if (key === "drawPoints") {
         return (mode, points, paint) => target.drawPoints(mode, Float32Array.from(points.flatMap(point)), paint);
       }
-      if (key === "drawPath") return (builder, paint) => target.drawPath(builder.snapshot(), paint);
+      if (key === "drawPath") {
+        return (skPath, paint) => {
+          assert.ok(skPath instanceof CK.Path, "drawPath recibe un SkPath ya construido (builder.build())");
+          target.drawPath(skPath, paint);
+        };
+      }
       const value = target[key];
       return typeof value === "function" ? value.bind(target) : value;
     },
