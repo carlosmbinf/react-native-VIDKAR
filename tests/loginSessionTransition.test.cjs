@@ -204,10 +204,10 @@ function sessionHarness(t, {
       return id;
     },
     cancelAnimationFrame: (id) => frames.delete(id),
-    // Los temporizadores de remedición no se ejecutan: solo se registran y se cancelan.
-    setTimeout(callback) {
+    // Los temporizadores solo se registran; la prueba decide cuándo vencen.
+    setTimeout(callback, delay = 0) {
       const id = ++nextTimer;
-      timers.set(id, callback);
+      timers.set(id, { callback, delay });
       return id;
     },
     clearTimeout: (id) => timers.delete(id),
@@ -257,6 +257,12 @@ function sessionHarness(t, {
     },
     keyboard(event) {
       for (const callback of listeners.get(event) || []) callback();
+    },
+    get timerDelays() { return [...timers.values()].map((timer) => timer.delay); },
+    flushTimers() {
+      const batch = [...timers];
+      batch.forEach(([id]) => timers.delete(id));
+      batch.forEach(([, timer]) => timer.callback());
     },
     flushFrame() {
       // Solo entrega la tanda actual: un RAF anidado espera al siguiente frame.
@@ -337,6 +343,9 @@ function authenticate(harness, loginRouteReady = true) {
 }
 
 function launch(harness) {
+  // Primero se espera a que el cohete, la Tierra y el desplazamiento se asienten.
+  assert.equal(harness.pendingFrames, 0);
+  harness.flushTimers();
   assert.equal(harness.pendingFrames, 1);
   harness.flushFrame();
   harness.render();
@@ -410,6 +419,7 @@ for (const platform of ["ios", "android"]) {
     assert.deepEqual(harness.replacements, []);
     harness.keyboard("keyboardDidHide");
     harness.render();
+    assert.ok(harness.timerDelays.some((delay) => delay >= 400), "tras cerrar el teclado espera a que reaparezcan el cohete y la Tierra");
     launch(harness);
   });
 }

@@ -250,6 +250,10 @@ const LoginBlurCard = ({ active = true, children, palette, reducedMotion = false
   );
 };
 
+// Tiempo para que el cohete, la Tierra y el desplazamiento vuelvan a su sitio tras
+// cerrar el teclado (la Tierra tarda 280 ms en reaparecer).
+export const LOGIN_LAUNCH_SETTLE_MS = 420;
+
 const Loguin = ({
   deferSessionRedirect = false,
   onLaunchComplete,
@@ -296,6 +300,7 @@ const Loguin = ({
   const serverFieldRef = React.useRef(null);
   const focusedFieldRef = React.useRef(null);
   const scrollOffsetRef = React.useRef(0);
+  const keyboardHiddenAtRef = React.useRef(0);
   const effectiveIsLaunching = localLaunching;
   const revealCredentials = React.useCallback(() => {
     scrollRef.current?.measureInWindow((_x, viewportTop, _width, viewportHeight) => {
@@ -354,7 +359,10 @@ const Loguin = ({
       setKeyboardVisible(true);
       revealCredentials();
     });
-    const hideSubscription = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    const hideSubscription = Keyboard.addListener(hideEvent, () => {
+      keyboardHiddenAtRef.current = Date.now();
+      setKeyboardVisible(false);
+    });
     const shownSubscription = Keyboard.addListener("keyboardDidShow", () => measureSpaceTargets());
     return () => {
       showSubscription.remove();
@@ -562,17 +570,36 @@ const Loguin = ({
       return;
     }
 
-    // Deja que KeyboardAvoidingView estabilice la tarjeta antes del despegue.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setLocalLaunching(true));
-    });
-    return () => cancelAnimationFrame(frame);
+    // Con el teclado abierto el cohete y la Tierra estaban ocultos y el formulario subido:
+    // se vuelve arriba, se espera a que reaparezcan y se mide la Tierra antes del despegue,
+    // para que el cohete se lleve la tarjeta hacia el planeta visible.
+    const settleMs = shouldReduceMotion ? 60 : LOGIN_LAUNCH_SETTLE_MS;
+    const scrolled = scrollOffsetRef.current > 1;
+    if (scrolled) {
+      scrollRef.current?.scrollTo({ y: 0, animated: !shouldReduceMotion });
+    }
+    const sinceKeyboard = Date.now() - keyboardHiddenAtRef.current;
+    const wait = Math.max(scrolled ? settleMs : 0, settleMs - sinceKeyboard, 0);
+    let frame = 0;
+    const timer = setTimeout(() => {
+      measureSpaceTargets();
+      // Deja que KeyboardAvoidingView y la medición se asienten antes del despegue.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setLocalLaunching(true));
+      });
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
   }, [
     isFocused,
     keyboardVisible,
     loginRouteReady,
     localLaunching,
+    measureSpaceTargets,
     redirectFlightCompleted,
+    shouldReduceMotion,
     userId,
   ]);
 
