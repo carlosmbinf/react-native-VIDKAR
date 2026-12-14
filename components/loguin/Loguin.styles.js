@@ -103,8 +103,8 @@ export const loginScreenStyles = StyleSheet.create({
   },
   blurCardContent: {
     alignItems: "stretch",
-    paddingHorizontal: 22,
-    paddingVertical: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
   },
   blurGlowOrb: {
     borderRadius: 120,
@@ -214,38 +214,38 @@ export const loginScreenStyles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
-    marginBottom: 16,
-    marginTop: 4,
+    marginBottom: 10,
+    marginTop: 2,
   },
   dividerRowCompact: {
     marginBottom: 6,
     marginTop: 0,
   },
   fieldsBlock: {
-    gap: 12,
-    marginBottom: 20,
+    gap: 10,
+    marginBottom: 14,
   },
   footerPanel: {
-    marginTop: 18,
+    marginTop: 8,
   },
   footerText: {
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 18,
     textAlign: "center",
   },
   formDescription: {
-    fontSize: 14,
-    lineHeight: 22,
+    fontSize: 13,
+    lineHeight: 19,
   },
   formEyebrow: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "800",
     letterSpacing: 1,
-    marginBottom: 8,
+    marginBottom: 6,
     textTransform: "uppercase",
   },
   formHeader: {
-    marginBottom: 24,
+    marginBottom: 18,
   },
   formMetaPill: {
     borderRadius: 999,
@@ -265,7 +265,7 @@ export const loginScreenStyles = StyleSheet.create({
     marginTop: 16,
   },
   formPanel: {
-    maxWidth: 480,
+    maxWidth: 420,
     width: "100%",
     borderRadius: 32,
   },
@@ -275,7 +275,6 @@ export const loginScreenStyles = StyleSheet.create({
   },
   input: {
     width: "100%",
-    minHeight: 52,
   },
   layoutShell: {
     alignItems: "center",
@@ -297,13 +296,20 @@ export const loginScreenStyles = StyleSheet.create({
     alignItems: "center",
     flexGrow: 1,
     justifyContent: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
     width: "100%",
   },
   loginScrollContent: {
     flexGrow: 1,
-    paddingTop: 20,
+    paddingTop: 8,
+  },
+  contentOrigin: {
+    height: 1,
+    left: 0,
+    position: "absolute",
+    top: 0,
+    width: 1,
   },
   loginShellCompact: {
     paddingVertical: 4,
@@ -311,14 +317,14 @@ export const loginScreenStyles = StyleSheet.create({
   loginBrandMark: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
     justifyContent: "flex-start",
-    marginBottom: 18,
+    marginBottom: 12,
   },
   loginBrandName: {
-    fontSize: 25,
+    fontSize: 19,
     fontWeight: "900",
-    letterSpacing: 4,
+    letterSpacing: 3.4,
   },
   blurCardContentCompact: {
     paddingHorizontal: 16,
@@ -419,7 +425,7 @@ export const loginScreenStyles = StyleSheet.create({
     flexDirection: "column",
   },
   primaryButton: {
-    borderRadius: 18,
+    borderRadius: 14,
     marginTop: 2,
     borderWidth: 1,
     borderColor: "#65C9FF",
@@ -430,7 +436,7 @@ export const loginScreenStyles = StyleSheet.create({
     elevation: 4,
   },
   primaryButtonContent: {
-    height: 56,
+    height: 48,
   },
   primaryButtonLabel: {
     fontSize: 15,
@@ -479,27 +485,34 @@ export const loginScreenStyles = StyleSheet.create({
     textTransform: "uppercase",
   },
   socialButtons: {
+    flexDirection: "row",
     gap: 10,
   },
   socialSection: {
-    marginTop: 18,
+    marginTop: 14,
   },
   secondaryButton: {
-    borderRadius: 16,
     backgroundColor: "#122844",
+    borderRadius: 14,
+    flex: 1,
+    minWidth: 0,
   },
   secondaryButtonContent: {
-    height: 50,
+    height: 44,
+  },
+  secondaryButtonLabel: {
+    fontSize: 14,
+    fontWeight: "700",
   },
   statusText: {
     marginTop: 12,
     textAlign: "center",
   },
   title: {
-    fontSize: 30,
+    fontSize: 24,
     fontWeight: "800",
-    lineHeight: 36,
-    marginBottom: 10,
+    lineHeight: 30,
+    marginBottom: 6,
     textAlign: "left",
   },
 });

@@ -5,6 +5,7 @@ import { clearMCPConfiguration } from '../../../services/mcp/mcpClient';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import { Avatar, Button, Card, Chip, Divider, HelperText, Snackbar, Switch, Text, TextInput, useTheme } from 'react-native-paper';
+import { logoutToCosmos } from '../../../services/session/cosmicLogout';
 
 const getInitials = (name = '') =>
 	name
@@ -152,7 +153,7 @@ const UserDataCard = ({ item, styles, edit, setEdit, accentColor: customAccent }
 			setFeedback({ visible: true, message: 'Datos actualizados', type: 'success' });
 			if (item._id === Meteor.userId() && (setPayload.username || setPayload.emails)) {
 				clearMCPConfiguration().finally(() => {
-					Meteor.logout(() => router.replace('/(auth)/Loguin'));
+					logoutToCosmos(Meteor, () => router.replace('/(auth)/Loguin'));
 				});
 			}
 			setEdit(false);

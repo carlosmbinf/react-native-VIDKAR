@@ -15,7 +15,7 @@
     "test:widget-refresh": "node --test tests/widgetMcpRefresh.test.cjs",
     "test:settlement": "node --experimental-default-type=module --test tests/settlementAdmin.test.js",
     "test:ios-scene": "node --test tests/iosSceneLifecycle.test.cjs",
-    "test:login": "node --test tests/loginSpaceJourney.test.cjs tests/loginSessionTransition.test.cjs tests/loginRocketLifecycle.test.cjs tests/loginRocketMotion.test.cjs tests/loginAtmosphereCancellation.test.cjs",
+    "test:login": "node --test tests/loginSpaceJourney.test.cjs tests/loginSessionTransition.test.cjs tests/loginRocketLifecycle.test.cjs tests/loginRocketMotion.test.cjs tests/loginAtmosphereCancellation.test.cjs tests/cosmos.test.cjs",
     "eval:mcp:ai": "node tests/mcpNaturalLanguage.eval.cjs",
     "build": "node ./scripts/patch-apple-targets-watch-prebuild.js && node ./scripts/patch-vlc-media-player.js && node ./scripts/patch-react-native-paper-portals.js && node ./scripts/patch-meteorrn-scheduler.js && expo prebuild"
   },

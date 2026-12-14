@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 
 import ModeShell from './ModeShell.js';
 import { clearMCPConfiguration } from '../../services/mcp/mcpClient.js';
+import { logoutToCosmos } from '../../services/session/cosmicLogout';
 
 const ModeShellNative = (props) => {
   return (
@@ -10,7 +11,7 @@ const ModeShellNative = (props) => {
       {...props}
       onLogout={() => {
         clearMCPConfiguration().finally(() => {
-          Meteor.logout(() => router.replace('/(auth)'));
+          logoutToCosmos(Meteor, () => router.replace('/(auth)'));
         });
       }}
     />

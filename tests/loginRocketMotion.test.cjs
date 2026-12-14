@@ -10,7 +10,8 @@ const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
 test("el cohete mantiene el mismo contenedor sin remounts ni Layout Animations durante el despegue", () => {
   const flight = source("components/loguin/LoginRocketFlight.native.jsx");
 
-  assert.match(flight, /LOGIN_ROCKET_LAUNCH_DURATION_MS = 740/);
+  assert.match(flight, /LOGIN_ROCKET_DIVE_MS = 850/);
+  assert.match(flight, /LOGIN_ROCKET_LAUNCH_DURATION_MS = 1700/);
   assert.match(flight, /LOGIN_ROCKET_REDUCED_DURATION_MS = 180/);
   assert.match(flight, /withSequence/);
   assert.match(flight, /withTiming/);
@@ -22,14 +23,26 @@ test("el cohete mantiene el mismo contenedor sin remounts ni Layout Animations d
   );
 });
 
-test("el vuelo usa una curva continua de aceleración hasta salir de pantalla", () => {
+test("el cohete se lleva la tarjeta hacia el centro de la Tierra", () => {
   const flight = source("components/loguin/LoginRocketFlight.native.jsx");
 
-  assert.match(flight, /const EASE_FLIGHT = Easing\.in\(Easing\.quad\)/);
-  assert.match(flight, /withTiming\(width \* 0\.42, flightTiming\)/);
-  assert.match(flight, /withTiming\(-height \* 1\.25, flightTiming\)/);
-  assert.match(flight, /withTiming\(8, flightTiming\)/);
-  assert.match(flight, /withTiming\(0\.72, flightTiming\)/);
+  assert.match(flight, /transformOrigin: \["50%", EARTH_ORIGIN_Y, 0\]/, "la tarjeta se encoge hacia la Tierra");
+  assert.match(flight, /withTiming\(0\.03, dive\(LOGIN_ROCKET_DIVE_MS - 140, Easing\.in\(Easing\.quad\)\)\)/);
+  // Centro del planeta = -22 (margen) + 112 + (top 114 + 85 - 112) × 0,8 del héroe al 80 %.
+  assert.match(flight, /const EARTH_ORIGIN_Y = 160;/);
+  assert.match(flight, /marginTop: -22,/);
+  assert.match(flight, /top: 114,/);
+  assert.match(flight, /transform: \[\{ scale: 0\.8 \}\]/);
+});
+
+test("el cohete queda sobre el planeta y no dentro de él", () => {
+  const flight = source("components/loguin/LoginRocketFlight.native.jsx");
+  const hero = flight.slice(flight.indexOf("  hero: {"), flight.indexOf("  heroPlanet:"));
+  const height = Number(hero.match(/height: (\d+)/)[1]);
+  const earthTop = Number(flight.match(/planetAnchor: \{[^}]*top: (\d+)/)[1]);
+  // La base del cohete (≈92 px del SVG de 152) queda a la altura del borde superior de la Tierra.
+  assert.ok(earthTop >= 110, `la Tierra empieza en ${earthTop}: el cohete se hunde en ella`);
+  assert.ok(height >= earthTop + 100, "el héroe deja ver la parte alta del planeta");
 });
 
 test("el inicio nativo mantiene el login durante el vuelo y anima la llegada por rol", () => {
@@ -46,7 +59,7 @@ test("el inicio nativo mantiene el login durante el vuelo y anima la llegada por
 test("la llegada usa valores compartidos sin Layout Animations y respeta movimiento reducido", () => {
   const arrival = source("components/loguin/LoginArrivalScene.native.jsx");
 
-  assert.match(arrival, /duration: reducedMotion \? 160 : 320/);
+  assert.match(arrival, /duration: reducedMotion \? 160 : 620/);
   assert.match(arrival, /ReduceMotion\.Never/);
   assert.match(arrival, /useAnimatedStyle/);
   assert.doesNotMatch(arrival, /entering=\{/);

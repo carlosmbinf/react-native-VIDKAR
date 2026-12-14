@@ -15,6 +15,7 @@ import { clearMCPConfiguration } from "../../../services/mcp/mcpClient";
 import EmptyState from "./components/EmptyState";
 import LoadingState from "./components/LoadingState";
 import PedidoCard from "./components/PedidoCard";
+import { logoutToCosmos } from "../../../services/session/cosmicLogout";
 
 const Meteor =
   /** @type {typeof MeteorBase & { useTracker: typeof import('@meteorrn/core').useTracker }} */ (
@@ -240,7 +241,7 @@ const PedidosComerciosListNative = () => {
                   onPress={() => {
                     setProfileMenuVisible(false);
                     clearMCPConfiguration().finally(() => {
-                      Meteor.logout(() => router.replace("/(auth)/Loguin"));
+                      logoutToCosmos(Meteor, () => router.replace("/(auth)/Loguin"));
                     });
                   }}
                   title="Cerrar Sesión"

@@ -260,8 +260,11 @@ function drawEarth(canvas, effect, earth, settle, fadeIn, rot, t, scene) {
     r = lerp(r, target.r, settle);
     light = normalize(mix3(light, REST_LIGHT, settle));
   }
-  y += 70 * scene.launch;
-  const alpha = fadeIn * (1 - scene.launch) * scene.earthAlpha;
+  // Al despegar, el cohete lleva la tarjeta hacia la Tierra: el planeta crece un poco
+  // (nos acercamos) y su atmósfera brilla cuando la tarjeta llega a él.
+  const dive = scene.dive || 0;
+  r *= 1 + 0.22 * dive * dive;
+  const alpha = fadeIn * scene.earthAlpha;
   if (alpha <= 0) return;
   // En reposo la Luna orbita en 3D: pasa por detrás y por delante de la Tierra.
   const moonAngle = t * 0.32 * scene.motion + 2.2;
@@ -273,6 +276,10 @@ function drawEarth(canvas, effect, earth, settle, fadeIn, rot, t, scene) {
   if (moonDepth < 0) drawPlanet(canvas, effect, MOON, moonX, moonY, moonR, moonAngle, REST_LIGHT, moonAlpha);
   drawPlanet(canvas, effect, PLANETS[EARTH_INDEX], x, y, r, rot, light, alpha);
   if (moonDepth >= 0) drawPlanet(canvas, effect, MOON, moonX, moonY, moonR, moonAngle, REST_LIGHT, moonAlpha);
+  const impact = scene.impact || 0;
+  if (impact > 0) {
+    glow(canvas, x, y, r * 2.1, [`rgba(186,230,253,${fmtAlpha(0.5 * impact)})`, `rgba(56,189,248,${fmtAlpha(0.22 * impact)})`, "rgba(56,189,248,0)"], [0.35, 0.55, 1]);
+  }
 }
 
 function drawSolar(canvas, view, t, data, effect, scene) {
@@ -329,7 +336,12 @@ function drawSolar(canvas, view, t, data, effect, scene) {
   }
 
   const bodies = [{ sun: true, p: [0, 0, 0] }];
-  for (let i = 0; i < PLANETS.length; i += 1) bodies.push({ planet: PLANETS[i], p: planetPosition(PLANETS[i], t) });
+  // La Tierra deja de orbitar al llegar: si siguiera, pasaría detrás de la cámara fija y
+  // la proyección la descartaría, con lo que desaparecería del login a intervalos.
+  const earthTime = Math.min(t, JOURNEY.settleStart);
+  for (let i = 0; i < PLANETS.length; i += 1) {
+    bodies.push({ planet: PLANETS[i], p: planetPosition(PLANETS[i], i === EARTH_INDEX ? earthTime : t) });
+  }
   bodies.push({ moon: true, p: add(s.earth, [Math.cos(t * 0.45 + 2.4) * 17, 2.5, Math.sin(t * 0.45 + 2.4) * 17]) });
   for (let i = 0; i < bodies.length; i += 1) bodies[i].pr = project(view, cam, bodies[i].p);
   bodies.sort((m, n) => (n.pr ? n.pr[3] : 0) - (m.pr ? m.pr[3] : 0));
@@ -375,16 +387,43 @@ function drawGlassBackdrop(canvas, rect, alpha) {
   canvas.restore();
 }
 
-// scene: { time, earthTarget, card, glass, launch, earthAlpha, motion, streak }
+// Segundos del fundido inicial de la escena sobre el cielo liso del splash.
+export const INTRO_FADE_S = 0.9;
+
+// scene: { time, earthTarget, card, glass, dive, impact, away, earthAlpha, motion, streak }
 
 export function drawSpace(canvas, view, data, effect, scene) {
   "worklet";
   const t = scene.time;
+  // Al alejarnos de la Tierra (tras el despegue) el cielo propio se retira y deja ver el
+  // fondo global, mientras el planeta y las estrellas se encogen alrededor de la Tierra.
+  const away = scene.away || 0;
+  const sky = 1 - away;
   const bg = Skia.Paint();
   bg.setColor(Skia.Color("#02050d"));
+  bg.setAlphaf(sky);
   canvas.drawRect(Skia.XYWHRect(0, 0, view.width, view.height), bg);
-  glow(canvas, view.width * 0.15, view.height * 0.19, view.width * 1.08, ["rgba(30,58,138,0.28)", "rgba(30,58,138,0)"], [0, 1], false);
-  glow(canvas, view.width * 0.92, view.height * 0.83, view.width * 0.97, ["rgba(76,29,149,0.2)", "rgba(76,29,149,0)"], [0, 1], false);
+  // Al abrir la app el splash tiene este mismo color de cielo: la escena aparece desde él
+  // con un fundido en lugar de saltar de golpe.
+  const rise = clamp(t / INTRO_FADE_S);
+  const dawn = rise * rise * (3 - 2 * rise);
+  const fading = dawn < 1;
+  if (fading) {
+    const layer = Skia.Paint();
+    layer.setAlphaf(dawn);
+    canvas.saveLayer(layer);
+  }
+  glow(canvas, view.width * 0.15, view.height * 0.19, view.width * 1.08, [`rgba(30,58,138,${fmtAlpha(0.28 * sky)})`, "rgba(30,58,138,0)"], [0, 1], false);
+  glow(canvas, view.width * 0.92, view.height * 0.83, view.width * 0.97, [`rgba(76,29,149,${fmtAlpha(0.2 * sky)})`, "rgba(76,29,149,0)"], [0, 1], false);
+  if (away > 0) {
+    const ex = scene.earthTarget.x;
+    const ey = scene.earthTarget.y;
+    const k = 1 - away * 0.78;
+    canvas.save();
+    canvas.translate(ex, ey);
+    canvas.scale(k, k);
+    canvas.translate(-ex, -ey);
+  }
   if (t < JOURNEY.galaxyEnd) drawGalaxy(canvas, view, t, data);
   if (t > JOURNEY.solarStart) drawSolar(canvas, view, t, data, effect, scene);
   const settle = settleProgress(t);
@@ -396,8 +435,10 @@ export function drawSpace(canvas, view, data, effect, scene) {
   if (flash > 0) {
     glow(canvas, view.cx, view.cy, Math.max(view.width, view.height) * 0.62, [`rgba(255,240,215,${fmtAlpha(0.75 * flash)})`, `rgba(255,200,140,${fmtAlpha(0.38 * flash)})`, "rgba(255,170,90,0)"], [0, 0.35, 1]);
   }
+  if (away > 0) canvas.restore();
   drawGlassBackdrop(canvas, scene.card, scene.glass);
   const vignette = Skia.Paint();
+  vignette.setAlphaf(sky);
   vignette.setShader(Skia.Shader.MakeRadialGradient(
     { x: view.cx, y: view.cy },
     Math.max(view.width, view.height) * 0.66,
@@ -406,4 +447,5 @@ export function drawSpace(canvas, view, data, effect, scene) {
     TileMode.Clamp,
   ));
   canvas.drawRect(Skia.XYWHRect(0, 0, view.width, view.height), vignette);
+  if (fading) canvas.restore();
 }

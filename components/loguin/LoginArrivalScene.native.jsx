@@ -6,6 +6,7 @@ import Animated, {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withTiming,
 } from "react-native-reanimated";
 
@@ -27,12 +28,16 @@ export default function LoginArrivalScene({
     }
 
     progress.set(0);
+    // El menú llega mientras las estrellas del fondo global se asientan tras el despegue.
     progress.set(
-      withTiming(1, {
-        duration: reducedMotion ? 160 : 320,
-        easing: EASE_OUT,
-        reduceMotion: ReduceMotion.Never,
-      }),
+      withDelay(
+        reducedMotion ? 0 : 120,
+        withTiming(1, {
+          duration: reducedMotion ? 160 : 620,
+          easing: EASE_OUT,
+          reduceMotion: ReduceMotion.Never,
+        }),
+      ),
     );
 
     return () => cancelAnimation(progress);
@@ -43,8 +48,8 @@ export default function LoginArrivalScene({
     return {
       opacity: value,
       transform: [
-        { translateY: reducedMotion ? 0 : (1 - value) * 18 },
-        { scale: reducedMotion ? 1 : 0.985 + value * 0.015 },
+        { translateY: reducedMotion ? 0 : (1 - value) * 26 },
+        { scale: reducedMotion ? 1 : 0.96 + value * 0.04 },
       ],
     };
   }, [reducedMotion]);

@@ -5,6 +5,7 @@ import { clearMCPConfiguration } from '../../../services/mcp/mcpClient';
 import { useEffect, useState } from 'react';
 import { Alert, Keyboard, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Dialog, Paragraph, Portal, Text, TextInput, useTheme } from 'react-native-paper';
+import { logoutToCosmos } from '../../../services/session/cosmicLogout';
 
 const DeleteAccountCard = ({ userId, username }) => {
 	const theme = useTheme();
@@ -65,7 +66,7 @@ const DeleteAccountCard = ({ userId, username }) => {
 						text: 'Entendido',
 						onPress: () => {
 							clearMCPConfiguration().finally(() => {
-								Meteor.logout(() => router.replace('/(auth)/Loguin'));
+								logoutToCosmos(Meteor, () => router.replace('/(auth)/Loguin'));
 							});
 						},
 					},

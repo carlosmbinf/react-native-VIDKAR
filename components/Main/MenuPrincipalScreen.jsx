@@ -619,7 +619,7 @@ const MenuPrincipalScreen = ({
   return (
     <ServiceMotionProvider>
     <SafeAreaView style={styles.safeArea} edges={[]}>
-      <Surface style={styles.screen}>
+      <Surface style={styles.screen} elevation={0} mode="flat">
         <ImageBackground
           source={require("../files/space-bg-shadowcodex.jpg")}
           resizeMode="cover"
@@ -1727,11 +1727,13 @@ const MenuPrincipalScreen = ({
 };
 
 const styles = StyleSheet.create({
+  // Transparente: el fondo cósmico global se ve detrás del menú.
   safeArea: {
     flex: 1,
-    backgroundColor: "#0f172a",
+    backgroundColor: "transparent",
   },
   screen: {
+    backgroundColor: "transparent",
     flex: 1,
     elevation: 10,
     // backgroundColor: "#eef2ff",

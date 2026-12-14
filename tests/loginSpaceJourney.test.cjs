@@ -98,9 +98,10 @@ test("la política reproduce el viaje una vez y nunca retrasa a quien ya tiene s
   assert.equal(policy.shouldPlayLoginIntro({}), false);
 });
 
-test("el viaje es saltable, decorativo y se detiene sin foco", () => {
+test("el viaje no muestra botón Saltar, es decorativo y se detiene sin foco", () => {
   const journey = fs.readFileSync(path.join(root, "components/loguin/LoginSpaceJourney.native.jsx"), "utf8");
-  assert.match(journey, /accessibilityLabel="Saltar introducción"/);
+  assert.doesNotMatch(journey, /Saltar/, "sin botón Saltar sobre el viaje");
+  assert.match(journey, /skip: finishNow/, "el login puede seguir adelantando el viaje al tocar un campo");
   assert.match(journey, /isScreenReaderEnabled/);
   assert.match(journey, /frame\.setActive\(Boolean\(active/);
   assert.match(journey, /pointerEvents="none"/);
@@ -250,5 +251,127 @@ test("la escena completa se dibuja con Skia en cada fase sin errores", async () 
   }
   assert.ok(luminance.every((value) => Number.isFinite(value) && value > 4), "ninguna fase queda en negro");
   assert.ok(luminance[2] > luminance[0], "el destello de la zambullida ilumina la escena");
+
+  // Ya en el login, la Tierra debe seguir en su sitio todo el tiempo (antes desaparecía
+  // a ratos porque seguía orbitando y quedaba detrás de la cámara).
+  const box = (cx, cy, half) => {
+    const pixels = surface.makeImageSnapshot().readPixels(cx - half, cy - half, {
+      width: half * 2, height: half * 2, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB,
+    });
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+    return sum / (pixels.length / 4);
+  };
+  const missing = [];
+  for (let time = model.JOURNEY.end; time < model.JOURNEY.end + 180; time += 1.5) {
+    drawSpace(proxy, view, data, effect, {
+      time,
+      earthTarget: { x: 108, y: 92, r: 32 },
+      card: { x: 10, y: 130, width: 175, height: 240, radius: 14 },
+      glass: 1,
+      launch: 0,
+      earthAlpha: 1,
+      motion: 1,
+      streak: 0,
+    });
+    if (box(108, 92, 12) < box(30, 30, 12) + 20) missing.push(Number(time.toFixed(1)));
+  }
+  assert.deepEqual(missing, [], "la Tierra no desaparece en reposo");
+
+  // Al abrir la app el primer cuadro es el cielo liso del splash (#02050d) y la galaxia
+  // aparece con un fundido, sin salto de color ni de contenido.
+  const sceneAt = (time) => drawSpace(proxy, view, data, effect, {
+    time, earthTarget: { x: 108, y: 92, r: 32 }, card: { x: 10, y: 130, width: 175, height: 240, radius: 14 },
+    glass: 0, launch: 0, earthAlpha: 1, motion: 1, streak: 0,
+  });
+  const app = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
+  const splash = app.expo.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === "expo-splash-screen")[1];
+  assert.equal(splash.backgroundColor, "#02050d");
+  assert.equal(splash.dark.backgroundColor, "#02050d");
+  sceneAt(0);
+  for (const [x, y] of [[97, 211], [20, 20], [175, 400]]) {
+    assert.ok(Math.abs(box(x, y, 6) - (2 + 5 + 13)) < 2, `primer cuadro liso en ${x},${y}`);
+  }
+  sceneAt(0.3);
+  const early = box(97, 211, 60);
+  sceneAt(1.2);
+  assert.ok(box(97, 211, 60) > early + 4, "la galaxia se enciende de forma gradual");
+
+  // Al alejarnos de la Tierra el cielo propio se vuelve transparente en toda la pantalla
+  // (deja ver el fondo global) y no queda un rectángulo oscuro encogiéndose.
+  const alphaAt = (x, y) => surface.makeImageSnapshot().readPixels(x, y, {
+    width: 1, height: 1, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB,
+  })[3];
+  canvas.clear(CK.TRANSPARENT);
+  drawSpace(proxy, view, data, effect, {
+    time: model.JOURNEY.end + 2, earthTarget: { x: 108, y: 92, r: 32 }, card: { x: 10, y: 130, width: 175, height: 240, radius: 14 },
+    glass: 0, dive: 1, impact: 0, away: 1, earthAlpha: 1, motion: 1, streak: 0,
+  });
+  for (const [x, y] of [[3, 3], [190, 418], [5, 300]]) {
+    assert.ok(alphaAt(x, y) < 40, `el borde ${x},${y} queda transparente al alejarnos`);
+  }
   surface.delete();
+});
+
+test("los worklets del login no llaman a funciones JS normales del mismo archivo", () => {
+  // En Release, llamar desde el hilo de UI a una función sin "worklet" cierra la app.
+  const files = [
+    "components/loguin/LoginSpaceJourney.native.jsx",
+    "components/loguin/LoginCardAura.native.jsx",
+    "components/loguin/LoginFieldShell.native.jsx",
+    "components/loguin/LoginRocketFlight.native.jsx",
+    "components/cosmos/CosmosBackdrop.native.jsx",
+    "components/cosmos/CosmicLogoutHost.native.jsx",
+    "components/loguin/LoginArrivalScene.native.jsx",
+  ];
+  const hooks = /\b(useAnimatedStyle|useAnimatedProps|useDerivedValue|useFrameCallback)\(/g;
+  const bodyFrom = (source, start) => {
+    let depth = 0;
+    for (let i = start; i < source.length; i += 1) {
+      if (source[i] === "(") depth += 1;
+      if (source[i] === ")") {
+        depth -= 1;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    return source.slice(start);
+  };
+  const offenders = [];
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(root, file), "utf8");
+    const plainHelpers = [];
+    const helper = /^(?:const (\w+) = (?:\([^)]*\)|\w+) =>|function (\w+)\()/gm;
+    let match;
+    while ((match = helper.exec(source))) {
+      const name = match[1] ?? match[2];
+      const head = source.slice(match.index, match.index + 200);
+      if (!/^[A-Z]/.test(name) && !head.includes('"worklet"')) plainHelpers.push(name);
+    }
+    while ((match = hooks.exec(source))) {
+      const body = bodyFrom(source, match.index + match[1].length);
+      for (const name of plainHelpers) {
+        if (new RegExp(`(?<![\\w.])${name}\\(`).test(body)) offenders.push(`${file}: ${match[1]} llama a ${name}()`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("el anillo de foco calza sobre el borde del campo, sin un segundo marco", () => {
+  const shell = fs.readFileSync(path.join(root, "components/loguin/LoginFieldShell.native.jsx"), "utf8");
+  const ring = shell.slice(shell.indexOf("  ring: {"), shell.indexOf("  check: {"));
+  for (const side of ["left", "right", "top", "bottom"]) assert.match(ring, new RegExp(`${side}: 0,`));
+  assert.match(ring, /borderRadius: LOGIN_FIELD_RADIUS/);
+  assert.doesNotMatch(shell, /scale: 1 \+ f/, "el anillo no se agranda respecto al campo");
+  const login = fs.readFileSync(path.join(root, "components/loguin/Loguin.native.js"), "utf8");
+  assert.equal((login.match(/borderRadius: LOGIN_FIELD_RADIUS/g) || []).length, 2, "usuario y contraseña usan el mismo radio");
+});
+
+test("al abrir la app no hay animación de cambio de página antes del viaje", () => {
+  const layout = fs.readFileSync(path.join(root, "app/_layout.native.tsx"), "utf8");
+  assert.match(layout, /<Stack\.Screen name="index" options=\{\{ animation: "none" \}\} \/>/);
+  assert.match(layout, /<Stack\.Screen name="\(normal\)" options=\{\{ animation: "none" \}\} \/>/);
+  const index = fs.readFileSync(path.join(root, "app/index.native.tsx"), "utf8");
+  assert.match(index, /SPLASH_SKY = "#02050d"/, "index pinta el cielo del splash");
+  assert.match(index, /<Redirect href="\/\(normal\)\/Main" \/>/);
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Canvas, createPicture, Picture, Skia } from "@shopify/react-native-skia";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
@@ -14,12 +14,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { playCosmosArrival } from "../cosmos/cosmosArrival";
 import { drawSpace } from "./space/drawSpace";
 import { PLANET_SKSL } from "./space/planetShader";
 import { CAPTIONS, JOURNEY, captionAt, createSpaceData, createView } from "./space/spaceJourneyModel";
-import { LOGIN_ROCKET_LAUNCH_DURATION_MS } from "./LoginRocketFlight.native";
+import { LOGIN_ROCKET_DIVE_FRACTION, LOGIN_ROCKET_DIVE_MS, LOGIN_ROCKET_LAUNCH_DURATION_MS } from "./LoginRocketFlight.native";
 
-// Saltar lleva al tramo final: la Tierra se asienta en menos de un segundo.
+// El salto interno (p. ej. al tocar un campo durante el viaje) lleva al tramo final: la Tierra se asienta en menos de un segundo.
 const SKIP_TO = JOURNEY.settleStart - 0.15;
 const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
 const timing = (duration, easing = EASE_OUT) => ({ duration, easing, reduceMotion: ReduceMotion.Never });
@@ -128,8 +129,9 @@ export default function LoginSpaceJourney({
   useEffect(() => {
     if (!bridgeRef) return undefined;
     bridgeRef.current = {
-      setEarthAnchor: (rect) => anchor.set({ ...rect, scroll: scroll.get() }),
-      setCard: (rect) => card.set({ ...rect, scroll: scroll.get() }),
+      // Los rectángulos llegan en coordenadas del contenido (desplazamiento 0).
+      setEarthAnchor: (rect) => anchor.set({ ...rect, scroll: 0 }),
+      setCard: (rect) => card.set({ ...rect, scroll: 0 }),
       setScroll: (y) => scroll.set(y),
       skip: finishNow,
     };
@@ -146,10 +148,20 @@ export default function LoginSpaceJourney({
       return undefined;
     }
     const duration = reducedMotion ? 180 : LOGIN_ROCKET_LAUNCH_DURATION_MS;
-    launch.set(withTiming(1, timing(duration, Easing.in(Easing.quad))));
-    glass.set(withTiming(0, timing(Math.round(duration * 0.6))));
+    // Reloj lineal del despegue: la primera parte es la zambullida hacia la Tierra y la
+    // segunda, la cámara alejándose del planeta.
+    launch.set(withTiming(1, timing(duration, Easing.linear)));
+    // Las estrellas del fondo global se asientan mientras nos alejamos de la Tierra.
+    const a = anchor.get();
+    playCosmosArrival({
+      reducedMotion,
+      delay: LOGIN_ROCKET_DIVE_MS - 150,
+      focus: { x: a.x / width, y: (a.y - (scroll.get() - a.scroll)) / height },
+    });
+    // El vidrio de la tarjeta se va con ella.
+    glass.set(withTiming(0, timing(reducedMotion ? 120 : 280)));
     return () => cancelAnimation(launch);
-  }, [glass, isLaunching, launch, reducedMotion, revealed]);
+  }, [anchor, glass, height, isLaunching, launch, reducedMotion, revealed, scroll, width]);
 
   // Con el teclado abierto el héroe se oculta; la Tierra se desvanece con él.
   useEffect(() => {
@@ -188,15 +200,20 @@ export default function LoginSpaceJourney({
     const s = scroll.get();
     const a = anchor.get();
     const c = card.get();
+    const l = launch.get();
+    const dive = Math.min(1, l / LOGIN_ROCKET_DIVE_FRACTION);
+    const recede = Math.max(0, (l - LOGIN_ROCKET_DIVE_FRACTION) / (1 - LOGIN_ROCKET_DIVE_FRACTION));
     const scene = {
       time: time.get(),
       earthTarget: { x: a.x, y: a.y - (s - a.scroll), r: a.r },
       card: { x: c.x, y: c.y - (s - c.scroll), width: c.width, height: c.height, radius: c.radius },
       glass: glass.get(),
-      launch: launch.get(),
+      dive,
+      impact: dive * dive * dive * dive * (1 - recede),
+      away: recede * recede * (3 - 2 * recede),
       earthAlpha: earthAlpha.get(),
       motion: reducedMotion ? 0 : 1,
-      streak: launch.get() * 26,
+      streak: 0,
     };
     return createPicture((canvas) => {
       if (!drawFailed.get() && effect) {
@@ -212,12 +229,18 @@ export default function LoginSpaceJourney({
     }, { x: 0, y: 0, width: view.width, height: view.height });
   });
 
-  const skipStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(revealed.get() ? 0 : 1, timing(260)),
-  }));
+
+  // El alejamiento se dibuja en drawSpace (el cielo queda a pantalla completa); al final la
+  // Tierra lejana se desvanece sobre el fondo global, sin escalón.
+  const canvasStyle = useAnimatedStyle(() => {
+    const r = Math.min(1, Math.max(0, (launch.get() - LOGIN_ROCKET_DIVE_FRACTION) / (1 - LOGIN_ROCKET_DIVE_FRACTION)));
+    const f = Math.min(1, Math.max(0, (r - 0.5) / 0.5));
+    return { opacity: 1 - f * f * (3 - 2 * f) };
+  });
 
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, canvasStyle]}>
       <Canvas
         accessible={false}
         accessibilityElementsHidden
@@ -227,22 +250,8 @@ export default function LoginSpaceJourney({
       >
         <Picture picture={picture} />
       </Canvas>
-      {introRunning ? (
-        <>
-          <Caption caption={caption} bottom={insets.bottom + 72} />
-          <Animated.View style={[styles.skipWrap, { top: insets.top + 12 }, skipStyle]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Saltar introducción"
-              hitSlop={12}
-              onPress={finishNow}
-              style={({ pressed }) => [styles.skip, pressed && styles.skipPressed]}
-            >
-              <Text style={styles.skipText}>Saltar</Text>
-            </Pressable>
-          </Animated.View>
-        </>
-      ) : null}
+      </Animated.View>
+      {introRunning ? <Caption caption={caption} bottom={insets.bottom + 72} /> : null}
     </View>
   );
 }
@@ -276,29 +285,5 @@ const styles = StyleSheet.create({
     marginTop: 6,
     textAlign: "center",
     textTransform: "uppercase",
-  },
-  skipWrap: {
-    position: "absolute",
-    right: 18,
-  },
-  skip: {
-    minHeight: 44,
-    minWidth: 76,
-    paddingHorizontal: 18,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(148,197,255,0.4)",
-    backgroundColor: "rgba(8,18,38,0.55)",
-  },
-  skipPressed: {
-    backgroundColor: "rgba(37,99,235,0.45)",
-  },
-  skipText: {
-    color: "#E0F2FE",
-    fontSize: 14,
-    fontWeight: "600",
-    letterSpacing: 0.6,
   },
 });

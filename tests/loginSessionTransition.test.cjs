@@ -179,7 +179,7 @@ function sessionHarness(t, {
     "../../hooks/useSystemReducedMotion": () => false,
     "./LoginAtmosphere.native": "LoginAtmosphere",
     "./LoginCardAura.native": "LoginCardAura",
-    "./LoginFieldShell.native": "LoginFieldShell",
+    "./LoginFieldShell.native": { __esModule: true, default: "LoginFieldShell", LOGIN_FIELD_RADIUS: 14 },
     "./LoginSpaceJourney.native": "LoginSpaceJourney",
     "./space/loginIntroPolicy": {
       shouldPlayLoginIntro: () => introPolicy.play,
@@ -189,6 +189,8 @@ function sessionHarness(t, {
     "./LoginRocketFlight.native": "LoginRocketFlight",
     "../files/space-bg-shadowcodex.jpg": "test-background",
   };
+  const timers = new Map();
+  let nextTimer = 0;
   const exports = {};
   vm.runInNewContext(compiled, {
     exports,
@@ -202,6 +204,13 @@ function sessionHarness(t, {
       return id;
     },
     cancelAnimationFrame: (id) => frames.delete(id),
+    // Los temporizadores de remedición no se ejecutan: solo se registran y se cancelan.
+    setTimeout(callback) {
+      const id = ++nextTimer;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
   }, { filename: file });
 
   function findFlights(node) {
@@ -282,7 +291,8 @@ test("el login horizontal conserva los accesos sociales y desplaza las credencia
   await new Promise((resolve) => setImmediate(resolve));
   let tree = harness.render();
   const buttons = () => findNodes(tree, (node) => node.type === "Button")
-    .map((node) => node.props.children.join(""));
+    // El texto visible es corto ("Google"); la etiqueta accesible conserva la acción completa.
+    .map((node) => node.props.accessibilityLabel ?? [].concat(node.props.children).join(""));
   assert.ok(buttons().includes("Entrar con Google"));
   assert.ok(buttons().includes("Entrar con Apple"));
 

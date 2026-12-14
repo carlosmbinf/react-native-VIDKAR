@@ -23,6 +23,7 @@ import {
 } from "../archivos/evidencePendingUtils";
 import { userHasEmpresaRole } from "../navigator/sessionRoute";
 import MenuPrincipalScreen from "./MenuPrincipalScreen.jsx";
+import { logoutToCosmos } from "../../services/session/cosmicLogout";
 
 const Meteor =
   /** @type {typeof MeteorBase & { useTracker: typeof import("@meteorrn/core").useTracker }} */ (
@@ -886,7 +887,7 @@ const MenuPrincipalNative = () => {
       onToggleModoEmpresa={handleToggleModoEmpresa}
       onLogout={() => {
         clearMCPConfiguration().finally(() => {
-          Meteor.logout(() => router.replace("/(auth)/Loguin"));
+          logoutToCosmos(Meteor, () => router.replace("/(auth)/Loguin"));
         });
       }}
     />

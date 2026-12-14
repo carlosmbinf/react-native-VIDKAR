@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import * as Haptics from "expo-haptics";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
   cancelAnimation,
@@ -15,13 +15,19 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
-export const LOGIN_ROCKET_LAUNCH_DURATION_MS = 740;
+// Despegue en dos tiempos: el cohete se lleva la tarjeta hacia la Tierra (zambullida) y
+// luego la cámara se aleja del planeta hasta el fondo del menú.
+export const LOGIN_ROCKET_DIVE_MS = 850;
+export const LOGIN_ROCKET_LAUNCH_DURATION_MS = 1700;
+export const LOGIN_ROCKET_DIVE_FRACTION = LOGIN_ROCKET_DIVE_MS / LOGIN_ROCKET_LAUNCH_DURATION_MS;
+// Centro de la Tierra dentro del contenedor del vuelo (héroe al 80 %): la tarjeta se
+// encoge hacia este punto. Debe coincidir con styles.hero y styles.planetAnchor.
+const EARTH_ORIGIN_Y = 160;
 export const LOGIN_ROCKET_REDUCED_DURATION_MS = 180;
 
 const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
 const EASE_ANTICIPATION = Easing.out(Easing.quad);
 const EASE_BOOST = Easing.bezier(0.22, 1, 0.36, 1);
-const EASE_FLIGHT = Easing.in(Easing.quad);
 
 // Llama en capas: núcleo blanco, cuerpo cian y penacho azul; parpadea con dos
 // frecuencias no múltiplos para que nunca se vea un bucle mecánico.
@@ -126,12 +132,12 @@ function RocketIllustration({ isLaunching = false, reducedMotion = false, active
     flameBoost.set(
       withSequence(
         withTiming(1.08, {
-          duration: Math.round(LOGIN_ROCKET_LAUNCH_DURATION_MS * 0.22),
+          duration: Math.round(LOGIN_ROCKET_DIVE_MS * 0.22),
           easing: EASE_ANTICIPATION,
           reduceMotion: ReduceMotion.Never,
         }),
         withTiming(1.16, {
-          duration: Math.round(LOGIN_ROCKET_LAUNCH_DURATION_MS * 0.78),
+          duration: Math.round(LOGIN_ROCKET_DIVE_MS * 0.78),
           easing: EASE_BOOST,
           reduceMotion: ReduceMotion.Never,
         }),
@@ -253,14 +259,11 @@ export default function LoginRocketFlight({
   onPlanetLayout,
   planetAnchorRef,
 }) {
-  const { height, width } = useWindowDimensions();
   const completionRef = React.useRef(onLaunchComplete);
   const flightRunRef = React.useRef(0);
-  const dimensionsRef = React.useRef({ height, width });
   useEffect(() => {
     completionRef.current = onLaunchComplete;
-    dimensionsRef.current = { height, width };
-  }, [height, onLaunchComplete, width]);
+  }, [onLaunchComplete]);
   const completeFlight = React.useCallback((run) => {
     if (flightRunRef.current !== run) {
       return;
@@ -335,8 +338,6 @@ export default function LoginRocketFlight({
 
   useEffect(() => {
     const run = ++flightRunRef.current;
-    // El teclado y la rotación no deben reiniciar un vuelo ya iniciado.
-    const { height, width } = dimensionsRef.current;
     const notifyCompletion = (finished) => {
       "worklet";
       if (finished) {
@@ -372,39 +373,25 @@ export default function LoginRocketFlight({
       };
     }
 
-    const fadeStart = Math.round(LOGIN_ROCKET_LAUNCH_DURATION_MS * 0.7);
-    const fadeDuration = LOGIN_ROCKET_LAUNCH_DURATION_MS - fadeStart;
-    const flightTiming = {
-      duration: LOGIN_ROCKET_LAUNCH_DURATION_MS,
-      easing: EASE_FLIGHT,
-      reduceMotion: ReduceMotion.Never,
-    };
-
-    flightTranslateX.set(
-      withTiming(width * 0.42, flightTiming),
-    );
-    flightTranslateY.set(
-      withTiming(-height * 1.25, flightTiming),
-    );
-    flightRotateDeg.set(
-      withTiming(8, flightTiming),
-    );
+    // Zambullida: un leve impulso y luego la tarjeta, llevada por el cohete, cae acelerando
+    // hacia el centro de la Tierra hasta desaparecer en ella.
+    const dive = (duration, easing) => ({ duration, easing, reduceMotion: ReduceMotion.Never });
     flightScale.set(
-      withTiming(0.72, flightTiming),
+      withSequence(
+        withTiming(1.03, dive(140, EASE_ANTICIPATION)),
+        withTiming(0.03, dive(LOGIN_ROCKET_DIVE_MS - 140, Easing.in(Easing.quad))),
+      ),
     );
+    flightRotateDeg.set(withTiming(-14, dive(LOGIN_ROCKET_DIVE_MS, Easing.in(Easing.quad))));
     flightOpacity.set(
       withSequence(
-        withTiming(1, {
-          duration: fadeStart,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.Never,
-        }),
-        withTiming(0, {
-          duration: fadeDuration,
-          easing: Easing.linear,
-          reduceMotion: ReduceMotion.Never,
-        }, notifyCompletion),
+        withTiming(1, dive(Math.round(LOGIN_ROCKET_DIVE_MS * 0.78), Easing.linear)),
+        withTiming(0, dive(Math.round(LOGIN_ROCKET_DIVE_MS * 0.22), Easing.linear)),
       ),
+    );
+    // El menú llega cuando la cámara ya se alejó de la Tierra.
+    flightTranslateX.set(
+      withTiming(0, dive(LOGIN_ROCKET_LAUNCH_DURATION_MS, Easing.linear), notifyCompletion),
     );
 
     return () => {
@@ -445,8 +432,6 @@ export default function LoginRocketFlight({
       { translateY: flightTranslateY.get() },
       { rotate: `${flightRotateDeg.get()}deg` },
       { scale: flightScale.get() },
-      { perspective: 1000 },
-      { rotateY: `${flightRotateDeg.get() * 3}deg` },
     ],
   }));
 
@@ -477,6 +462,7 @@ const styles = StyleSheet.create({
   container: {
     position: "relative",
     width: "100%",
+    transformOrigin: ["50%", EARTH_ORIGIN_Y, 0],
   },
   card: {
     width: "100%",
@@ -485,23 +471,29 @@ const styles = StyleSheet.create({
   cardInner: {
     width: "100%",
   },
+  // El héroe se dibuja al 80 %: los márgenes negativos devuelven el espacio que sobra.
+  // Es alto para que el cohete quede sobre el planeta (solo la llama lo roza).
   hero: {
-    height: 156,
+    height: 224,
     width: "100%",
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
-    marginBottom: 8,
+    marginTop: -22,
+    marginBottom: -22,
+    transform: [{ scale: 0.8 }],
   },
   heroPlanet: { position: "absolute", bottom: 0, alignSelf: "center" },
-  // Mismo círculo que el planeta SVG (cx 168, cy 139, r 63 en 330×164 anclado abajo).
+  // Ancla de la Tierra 3D: un 35 % mayor que el planeta SVG original (r 63) para que
+  // domine sobre el cohete y los iconos. Centro en héroe 199 → contenedor
+  // -22 + 112 + (199 - 112) × 0,8 ≈ 160 (EARTH_ORIGIN_Y).
   planetAnchor: {
     position: "absolute",
-    top: 68,
+    top: 114,
     left: "50%",
-    marginLeft: -60,
-    width: 126,
-    height: 126,
+    marginLeft: -82,
+    width: 170,
+    height: 170,
   },
   flameAnchor: {
     position: "absolute",

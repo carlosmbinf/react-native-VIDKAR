@@ -10,6 +10,7 @@ import MenuIconMensajes from "../../components/MenuIconMensajes.native";
 import useSafeBack from "../../navigation/useSafeBack";
 import { clearMCPConfiguration } from "../../../services/mcp/mcpClient";
 import { EMPRESA_BRAND } from "../styles/empresaTheme";
+import { logoutToCosmos } from "../../../services/session/cosmicLogout";
 
 const Meteor =
   /** @type {typeof MeteorBase & { useTracker: typeof import("@meteorrn/core").useTracker }} */ (
@@ -43,7 +44,7 @@ const EmpresaTopBar = ({
     }
 
     clearMCPConfiguration().finally(() => {
-      Meteor.logout(() => router.replace("/(auth)/Loguin"));
+      logoutToCosmos(Meteor, () => router.replace("/(auth)/Loguin"));
     });
   };
 

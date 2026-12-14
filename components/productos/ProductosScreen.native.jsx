@@ -81,6 +81,7 @@ import CommerceCategoryFilter from "./CommerceCategoryFilter.native";
 import ComercioCategorySelection from "./ComercioCategorySelection.native";
 import ProductoCard from "./ProductoCard";
 import TiendaCard from "./TiendaCard";
+import { logoutToCosmos } from "../../services/session/cosmicLogout";
 
 const Meteor =
   /** @type {typeof MeteorBase & { useTracker: typeof import('@meteorrn/core').useTracker }} */ (
@@ -1352,7 +1353,7 @@ const ProductosScreenNative = () => {
                   onPress={() => {
                     setProfileMenuVisible(false);
                     clearMCPConfiguration().finally(() => {
-                      Meteor.logout(() => router.replace("/(auth)/Loguin"));
+                      logoutToCosmos(Meteor, () => router.replace("/(auth)/Loguin"));
                     });
                   }}
                   title="Cerrar Sesión"

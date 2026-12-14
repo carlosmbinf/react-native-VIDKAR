@@ -33,7 +33,7 @@ import { resolveSessionRoute } from "../navigator/sessionRoute";
 import useSystemReducedMotion from "../../hooks/useSystemReducedMotion";
 import LoginAtmosphere from "./LoginAtmosphere.native";
 import LoginCardAura from "./LoginCardAura.native";
-import LoginFieldShell from "./LoginFieldShell.native";
+import LoginFieldShell, { LOGIN_FIELD_RADIUS } from "./LoginFieldShell.native";
 import LoginSpaceJourney from "./LoginSpaceJourney.native";
 import { markLoginIntroPlayed, shouldPlayLoginIntro } from "./space/loginIntroPolicy";
 import { getLoginPalette, loginScreenStyles as styles } from "./Loguin.styles";
@@ -285,6 +285,7 @@ const Loguin = ({
   const spaceBridgeRef = React.useRef(null);
   const screenRef = React.useRef(null);
   const planetAnchorRef = React.useRef(null);
+  const contentOriginRef = React.useRef(null);
   const cardRef = React.useRef(null);
   const redirectedUserIdRef = React.useRef(null);
   const passwordInputRef = React.useRef(null);
@@ -316,18 +317,25 @@ const Loguin = ({
   }, []);
   const openPrivacyPolicy = () => WebBrowser.openBrowserAsync(getPrivacyPolicyUrl());
 
-  // La Tierra 3D y el cristal se dibujan en el lienzo de fondo: se miden en coordenadas de pantalla.
+  // La Tierra y la tarjeta se miden en coordenadas del contenido del ScrollView:
+  // no dependen del desplazamiento, que el viaje resta en vivo al dibujar. Medir en
+  // ventana y emparejarlo con un scroll que llega tarde dejaba la Tierra fuera de sitio.
   const measureSpaceTargets = React.useCallback(() => {
     screenRef.current?.measureInWindow((screenX, screenY) => {
-      planetAnchorRef.current?.measureInWindow((x, y, width, height) => {
-        if (width > 0) {
-          spaceBridgeRef.current?.setEarthAnchor({ x: x - screenX + width / 2, y: y - screenY + height / 2, r: width / 2 });
-        }
-      });
-      cardRef.current?.measureInWindow((x, y, width, height) => {
-        if (width > 0) {
-          spaceBridgeRef.current?.setCard({ x: x - screenX, y: y - screenY, width, height, radius: 28 });
-        }
+      scrollRef.current?.measureInWindow((_viewportX, viewportY) => {
+        contentOriginRef.current?.measureInWindow((_contentX, contentY) => {
+          const toContent = (y) => viewportY - screenY + (y - contentY);
+          planetAnchorRef.current?.measureInWindow((x, y, width, height) => {
+            if (width > 0) {
+              spaceBridgeRef.current?.setEarthAnchor({ x: x - screenX + width / 2, y: toContent(y) + height / 2, r: width / 2 });
+            }
+          });
+          cardRef.current?.measureInWindow((x, y, width, height) => {
+            if (width > 0) {
+              spaceBridgeRef.current?.setCard({ x: x - screenX, y: toContent(y), width, height, radius: 28 });
+            }
+          });
+        });
       });
     });
   }, []);
@@ -358,6 +366,14 @@ const Loguin = ({
   useEffect(() => {
     if (keyboardVisible) revealCredentials();
   }, [keyboardVisible, revealCredentials]);
+
+  // Al cerrar el teclado el cohete y el ancla de la Tierra se montan de nuevo con su
+  // animación de entrada: se vuelve a medir cuando la maqueta ya está quieta.
+  useEffect(() => {
+    if (keyboardVisible) return undefined;
+    const timers = [120, 420, 900].map((delay) => setTimeout(measureSpaceTargets, delay));
+    return () => timers.forEach(clearTimeout);
+  }, [keyboardVisible, measureSpaceTargets]);
 
   const theme = useTheme();
   const isDarkMode = theme.dark;
@@ -961,7 +977,7 @@ const Loguin = ({
   };
 
   return (
-    <View ref={screenRef} collapsable={false} onLayout={measureSpaceTargets} style={[styles.screen, { backgroundColor: "#02050d" }]}>
+    <View ref={screenRef} collapsable={false} onLayout={measureSpaceTargets} style={[styles.screen, { backgroundColor: effectiveIsLaunching ? "transparent" : "#02050d" }]}>
       <LoginSpaceJourney
         playIntro={introPlaying}
         active={isFocused}
@@ -971,7 +987,7 @@ const Loguin = ({
         earthVisible={!keyboardVisible}
         onReveal={handleIntroReveal}
       />
-      {introRevealed ? (
+      {introRevealed && !effectiveIsLaunching ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: 0.35 }]}>
           <LoginAtmosphere enabled={isFocused && !effectiveIsLaunching} reducedMotion={shouldReduceMotion} />
         </View>
@@ -1008,6 +1024,7 @@ const Loguin = ({
             scrollEventThrottle={16}
             scrollEnabled={!effectiveIsLaunching}
           >
+          <View ref={contentOriginRef} collapsable={false} pointerEvents="none" style={styles.contentOrigin} />
           <View style={styles.loginShell}>
             <View style={styles.formPanel}>
               <LoginRocketFlight
@@ -1035,7 +1052,7 @@ const Loguin = ({
                   <View style={styles.blurCardContent}>
                     <View style={styles.formHeader}>
                         <View style={styles.loginBrandMark}>
-                          <FontAwesome5 color={palette.brandEyebrow} name="bolt" size={25} />
+                          <FontAwesome5 color={palette.brandEyebrow} name="bolt" size={19} />
                           <Text style={[styles.loginBrandName, { color: palette.brandTitle }]}>VIDKAR</Text>
                         </View>
                       <Text style={[styles.formEyebrow, { color: palette.formEyebrow }]}>Inicio de sesión</Text>
@@ -1105,6 +1122,7 @@ const Loguin = ({
                   <View style={styles.fieldsBlock}>
                     <View ref={usernameFieldRef} collapsable={false}>
                     <LoginFieldShell
+                      borderColor={palette.inputBorder}
                       focused={focusedField === "username"}
                       valid={username.trim().length >= 3}
                       error={Boolean(loginError)}
@@ -1123,6 +1141,7 @@ const Loguin = ({
                       onSubmitEditing={handleUsernameSubmit}
                       blurOnSubmit={false}
                       label="Usuario"
+                      dense
                       autoCapitalize="none"
                       autoCorrect={false}
                       autoComplete="username"
@@ -1131,9 +1150,8 @@ const Loguin = ({
                         styles.input,
                         {
                           backgroundColor: palette.inputBackground,
-                          borderColor: palette.inputBorder,
-                          borderRadius: 18,
-                          borderWidth: 1,
+                          borderRadius: LOGIN_FIELD_RADIUS,
+                          borderWidth: 0,
                         },
                       ]}
                       textColor={palette.inputText}
@@ -1147,6 +1165,7 @@ const Loguin = ({
                     </View>
                     <View ref={passwordFieldRef} collapsable={false}>
                     <LoginFieldShell
+                      borderColor={palette.inputBorder}
                       focused={focusedField === "password"}
                       valid={password.length >= 4}
                       error={Boolean(loginError)}
@@ -1168,6 +1187,7 @@ const Loguin = ({
                       onBlur={() => setFocusedField((field) => (field === "password" ? null : field))}
                       onSubmitEditing={handlePasswordSubmit}
                       label="Contraseña"
+                      dense
                       returnKeyType="done"
                       secureTextEntry={!passwordVisible}
                       autoCapitalize="none"
@@ -1178,9 +1198,8 @@ const Loguin = ({
                         styles.input,
                         {
                           backgroundColor: palette.inputBackground,
-                          borderColor: palette.inputBorder,
-                          borderRadius: 18,
-                          borderWidth: 1,
+                          borderRadius: LOGIN_FIELD_RADIUS,
+                          borderWidth: 0,
                         },
                       ]}
                       textColor={palette.inputText}
@@ -1250,9 +1269,11 @@ const Loguin = ({
                               { borderColor: palette.secondaryButtonBorder },
                             ]}
                             contentStyle={styles.secondaryButtonContent}
+                            labelStyle={styles.secondaryButtonLabel}
                             textColor={palette.secondaryButtonText}
+                            accessibilityLabel="Entrar con Google"
                           >
-                            Entrar con Google
+                            Google
                           </Button>
                         ) : null}
 
@@ -1270,9 +1291,11 @@ const Loguin = ({
                               { borderColor: palette.secondaryButtonBorder },
                             ]}
                             contentStyle={styles.secondaryButtonContent}
+                            labelStyle={styles.secondaryButtonLabel}
                             textColor={palette.secondaryButtonText}
+                            accessibilityLabel="Entrar con Apple"
                           >
-                            Entrar con Apple
+                            Apple
                           </Button>
                         ) : null}
                       </View>

@@ -86,7 +86,7 @@ function flightHarness() {
       out: () => "out",
       in: (easing) => easing,
       quad: (value) => value * value,
-      cubic: "cubic",
+      cubic: (value) => value * value * value,
       linear: "linear",
     },
     ReduceMotion: { Never: "never" },
@@ -213,21 +213,18 @@ function flightHarness() {
   };
 }
 
-test("el vuelo acelera continuamente sin reiniciar la velocidad a mitad", () => {
+test("la zambullida hacia la Tierra acelera sin frenar y el menú espera al alejamiento", () => {
   const harness = flightHarness();
   harness.render({ isLaunching: true });
-  const [, , x, y, rotation, scale] = harness.values;
-  for (const [shared, target] of [
-    [x, 390 * 0.42],
-    [y, -844 * 1.25],
-    [rotation, 8],
-    [scale, 0.72],
-  ]) {
-    const animation = shared.animation;
-    assert.equal(animation.kind, "timing");
-    assert.equal(animation.toValue, target);
-    assert.equal(animation.config.duration, 740);
-    const easing = animation.config.easing;
+  const [, , x, , , scale] = harness.values;
+  assert.equal(scale.animation.kind, "sequence");
+  const plunge = scale.animation.steps[1];
+  assert.equal(plunge.toValue, 0.03);
+  assert.equal(scale.animation.steps[0].config.duration + plunge.config.duration, 850);
+  assert.equal(x.animation.config.duration, 1700, "la finalización llega tras alejarnos de la Tierra");
+  assert.equal(typeof x.animation.callback, "function");
+  {
+    const easing = plunge.config.easing;
     assert.equal(easing(0), 0);
     assert.equal(easing(1), 1);
     let previousDelta = 0;
