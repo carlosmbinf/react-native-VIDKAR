@@ -11,6 +11,11 @@ import Animated, {
 } from "react-native-reanimated";
 
 const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
+const ARRIVAL_DELAY_MS = 120;
+const ARRIVAL_MS = 620;
+// Duración completa de la llegada: quien la active debe mantenerla al menos este tiempo.
+export const LOGIN_ARRIVAL_TOTAL_MS = ARRIVAL_DELAY_MS + ARRIVAL_MS;
+export const LOGIN_ARRIVAL_REDUCED_MS = 160;
 
 export default function LoginArrivalScene({
   children,
@@ -19,29 +24,31 @@ export default function LoginArrivalScene({
 }) {
   const progress = useSharedValue(enabled ? 0 : 1);
 
+  // Una vez empezada, la llegada termina aunque `enabled` se apague antes: nunca salta
+  // al final a mitad de la transición.
   useEffect(() => {
-    cancelAnimation(progress);
-
     if (!enabled) {
-      progress.set(1);
       return undefined;
     }
 
+    cancelAnimation(progress);
     progress.set(0);
     // El menú llega mientras las estrellas del fondo global se asientan tras el despegue.
     progress.set(
       withDelay(
-        reducedMotion ? 0 : 120,
+        reducedMotion ? 0 : ARRIVAL_DELAY_MS,
         withTiming(1, {
-          duration: reducedMotion ? 160 : 620,
+          duration: reducedMotion ? LOGIN_ARRIVAL_REDUCED_MS : ARRIVAL_MS,
           easing: EASE_OUT,
           reduceMotion: ReduceMotion.Never,
         }),
       ),
     );
 
-    return () => cancelAnimation(progress);
+    return undefined;
   }, [enabled, progress, reducedMotion]);
+
+  useEffect(() => () => cancelAnimation(progress), [progress]);
 
   const arrivalStyle = useAnimatedStyle(() => {
     const value = progress.get();

@@ -13,7 +13,7 @@ export default function NormalLayout() {
 
   return (
     <Stack
-      screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "transparent" } }}
+      screenOptions={{ headerShown: false }}
       screenListeners={({ route, navigation }) => ({
         transitionStart: (event) => {
           if (!__DEV__ || !["PeliculaDetalle", "CubacelOferta", "ProductoComercio"].includes(route.name)) {

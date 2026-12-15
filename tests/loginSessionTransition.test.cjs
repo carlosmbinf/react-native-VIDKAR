@@ -32,6 +32,7 @@ function sessionHarness(t, {
   const listeners = new Map();
   const frames = new Map();
   const replacements = [];
+  const arrivals = [];
   const resolutions = [];
   const completions = [];
   const subscriptions = [];
@@ -177,6 +178,7 @@ function sessionHarness(t, {
       },
     },
     "../../hooks/useSystemReducedMotion": () => false,
+    "./loginArrivalHandoff": { markLoginArrival: (userId) => arrivals.push(userId) },
     "./LoginAtmosphere.native": "LoginAtmosphere",
     "./LoginCardAura.native": "LoginCardAura",
     "./LoginFieldShell.native": { __esModule: true, default: "LoginFieldShell", LOGIN_FIELD_RADIUS: 14 },
@@ -233,7 +235,7 @@ function sessionHarness(t, {
   });
 
   return {
-    replacements, resolutions, completions, subscriptions, route, flight, introPolicy,
+    replacements, arrivals, resolutions, completions, subscriptions, route, flight, introPolicy,
     get tree() { return tree; },
     setLoginBehavior(next) { loginBehavior = next; },
     get pendingFrames() { return frames.size; },
@@ -442,6 +444,7 @@ test("ruta auth: solo onLaunchComplete y el siguiente render permiten replace co
   assert.deepEqual(harness.resolutions, [{ userId: user._id, user }]);
   assert.equal(harness.resolutions[0].user, user);
   assert.deepEqual(harness.replacements, [harness.route]);
+  assert.deepEqual(harness.arrivals, [user._id], "el menú sabe que llega desde el despegue");
 });
 
 test("deferSessionRedirect=true notifica onLaunchComplete(userId) sin resolver ni navegar", (t) => {

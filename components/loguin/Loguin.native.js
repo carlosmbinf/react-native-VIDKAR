@@ -30,6 +30,7 @@ import { registerPushTokenForActiveSession } from "../../services/notifications/
 import { WATCH_ROOT_USER_FIELDS } from "../../services/watch/watchDashboard";
 import { ConfigCollection } from "../collections/collections";
 import { resolveSessionRoute } from "../navigator/sessionRoute";
+import { markLoginArrival } from "./loginArrivalHandoff";
 import useSystemReducedMotion from "../../hooks/useSystemReducedMotion";
 import LoginAtmosphere from "./LoginAtmosphere.native";
 import LoginCardAura from "./LoginCardAura.native";
@@ -627,6 +628,7 @@ const Loguin = ({
       return;
     }
     redirectedUserIdRef.current = userId;
+    markLoginArrival(userId);
     router.replace(resolveSessionRoute(userId, user));
   }, [
     isFocused,

@@ -26,9 +26,10 @@ import { createStarLayers, getCosmosPalette } from "./cosmosModel";
 
 const TWINKLE = { duration: 4200, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.Never };
 
-// Fondo cósmico de toda la app: cielo, dos nebulosas y estrellas que titilan despacio.
-// Es decorativo: no recibe toques ni aparece para lectores de pantalla.
-export default function CosmosBackdrop({ isDarkMode }) {
+// Fondo cósmico del menú principal y el login: cielo, dos nebulosas y estrellas que
+// titilan despacio. Es decorativo: no recibe toques ni aparece para lectores de pantalla.
+// Sin foco (otra pantalla encima) deja de titilar y no vuelve a dibujarse.
+export default function CosmosBackdrop({ isDarkMode, active = true }) {
   const { width, height } = useWindowDimensions();
   const reducedMotion = useSystemReducedMotion();
   const palette = getCosmosPalette(isDarkMode);
@@ -37,6 +38,7 @@ export default function CosmosBackdrop({ isDarkMode }) {
 
   useEffect(() => {
     cancelAnimation(twinkle);
+    if (!active) return undefined;
     if (reducedMotion) {
       twinkle.set(0.5);
       return undefined;
@@ -44,7 +46,7 @@ export default function CosmosBackdrop({ isDarkMode }) {
     twinkle.set(0);
     twinkle.set(withRepeat(withTiming(1, TWINKLE), -1, true));
     return () => cancelAnimation(twinkle);
-  }, [reducedMotion, twinkle]);
+  }, [active, reducedMotion, twinkle]);
 
   // Tras el despegue del login la cámara se aleja de la Tierra: las estrellas empiezan
   // "cerca" (ampliadas alrededor del planeta) y se asientan en su sitio.

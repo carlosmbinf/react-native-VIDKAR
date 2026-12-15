@@ -38,14 +38,12 @@ function loadLogout() {
   return { logout, policy };
 }
 
-test("el fondo cósmico tiene paleta clara y oscura con fondo de tema translúcido", () => {
+test("el fondo cósmico tiene paleta clara y oscura", () => {
   const dark = cosmos.getCosmosPalette(true);
   const light = cosmos.getCosmosPalette(false);
   assert.notEqual(dark, light);
   for (const palette of [dark, light]) {
     assert.equal(palette.sky.length, 3);
-    const alpha = Number(palette.themeBackground.match(/rgba\([^)]*,\s*([\d.]+)\)/)[1]);
-    assert.ok(alpha > 0.2 && alpha < 0.8, "el tema deja ver las estrellas sin perder contraste");
   }
   assert.ok(light.starAlpha < dark.starAlpha, "en claro las estrellas son más sutiles");
 });
@@ -113,7 +111,22 @@ test("todas las salidas de sesión de la app pasan por el regreso al cosmos", ()
     assert.ok(source.includes("logoutToCosmos(Meteor"), file);
   }
   const layout = fs.readFileSync(path.join(root, "app/_layout.native.tsx"), "utf8");
-  assert.ok(layout.includes("<CosmosBackdrop") && layout.includes("<CosmicLogoutHost isDarkMode={isDarkMode} />"));
+  assert.ok(layout.includes("<CosmicLogoutHost isDarkMode={isDarkMode} />"));
+});
+
+test("las estrellas solo están en el menú principal y el login; el resto usa el fondo de Paper", () => {
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const layout = read("app/_layout.native.tsx");
+  assert.ok(!layout.includes("<CosmosBackdrop"), "el fondo cósmico ya no es global");
+  assert.ok(!layout.includes("transparent"), "las pantallas no son transparentes");
+  assert.match(layout, /background: theme\.colors\.background/, "la navegación usa el fondo del tema de Paper");
+  for (const group of ["(auth)", "(cadete)", "(normal)"]) {
+    assert.ok(!read(`app/${group}/_layout.tsx`).includes("transparent"), `${group} no es transparente`);
+  }
+  assert.match(read("app/(normal)/Main.native.tsx"), /<CosmosScreen>\s*<MainScreenContent \/>/);
+  assert.match(read("app/(auth)/Loguin.native.tsx"), /<CosmosScreen>\s*<Loguin \/>/);
+  const screen = read("components/cosmos/CosmosScreen.native.jsx");
+  assert.match(screen, /<CosmosBackdrop isDarkMode=\{theme\.dark\} active=\{isFocused\} \/>/, "sin foco deja de titilar");
 });
 
 test("la llegada de estrellas arranca en 0 y se asienta en 1; con movimiento reducido no anima", () => {

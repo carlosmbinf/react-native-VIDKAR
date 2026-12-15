@@ -56,10 +56,49 @@ test("el inicio nativo mantiene el login durante el vuelo y anima la llegada por
   assert.match(index, /enabled=\{loginArrivalPending\}/);
 });
 
+test("el menú no aparece antes de que termine la transición del login", () => {
+  const index = source("app/(normal)/Main.native.tsx");
+  const arrival = source("components/loguin/LoginArrivalScene.native.jsx");
+  // La llegada se mantiene activa toda su duración y, si se apaga antes, no salta al final.
+  assert.match(index, /\(reducedMotion \? LOGIN_ARRIVAL_REDUCED_MS : LOGIN_ARRIVAL_TOTAL_MS\) \+ 80/);
+  assert.doesNotMatch(index, /reducedMotion \? 160 : 320/);
+  assert.match(arrival, /export const LOGIN_ARRIVAL_TOTAL_MS = ARRIVAL_DELAY_MS \+ ARRIVAL_MS;/);
+  assert.match(arrival, /if \(!enabled\) \{\s*return undefined;\s*\}/);
+  assert.doesNotMatch(arrival, /progress\.set\(1\)/, "nunca corta la llegada a mitad");
+  // Desde el login de (auth) el menú se monta de cero: hace su llegada y espera sobre las
+  // estrellas en lugar de mostrar una pantalla de carga.
+  assert.match(index, /useState\(\(\) =>\s*consumeLoginArrival\(Meteor\.userId\(\)\),?\s*\)/);
+  assert.match(index, /if \(userId && !ready && loginArrivalPending\)/);
+});
+
+test("la marca de llegada desde el login es de un solo uso y caduca", () => {
+  const handoff = loadHandoff();
+  handoff.markLoginArrival("u1", 1000);
+  assert.equal(handoff.consumeLoginArrival("u1", 2000), true);
+  assert.equal(handoff.consumeLoginArrival("u1", 2000), false, "solo se usa una vez");
+  handoff.markLoginArrival("u1", 1000);
+  assert.equal(handoff.consumeLoginArrival("u2", 1500), false, "otro usuario no hereda la llegada");
+  handoff.markLoginArrival("u1", 1000);
+  assert.equal(handoff.consumeLoginArrival("u1", 7000), false, "caduca");
+});
+
+function loadHandoff() {
+  const ts = require("typescript");
+  const vm = require("node:vm");
+  const code = ts.transpileModule(source("components/loguin/loginArrivalHandoff.js"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(code, { exports, Date });
+  return exports;
+}
+
 test("la llegada usa valores compartidos sin Layout Animations y respeta movimiento reducido", () => {
   const arrival = source("components/loguin/LoginArrivalScene.native.jsx");
 
-  assert.match(arrival, /duration: reducedMotion \? 160 : 620/);
+  assert.match(arrival, /duration: reducedMotion \? LOGIN_ARRIVAL_REDUCED_MS : ARRIVAL_MS/);
+  assert.match(arrival, /const ARRIVAL_MS = 620;/);
+  assert.match(arrival, /LOGIN_ARRIVAL_REDUCED_MS = 160;/);
   assert.match(arrival, /ReduceMotion\.Never/);
   assert.match(arrival, /useAnimatedStyle/);
   assert.doesNotMatch(arrival, /entering=\{/);

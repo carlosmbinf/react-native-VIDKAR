@@ -10,8 +10,6 @@ export const COSMOS_PALETTES = {
     glow: "rgba(147, 197, 253, 0.55)",
     nebulaPrimary: ["rgba(37, 99, 235, 0.20)", "rgba(37, 99, 235, 0)"],
     nebulaSecondary: ["rgba(147, 51, 234, 0.16)", "rgba(147, 51, 234, 0)"],
-    // Fondo de tema translúcido: las pantallas que lo usan dejan ver las estrellas.
-    themeBackground: "rgba(2, 6, 18, 0.38)",
   },
   light: {
     sky: ["#f8fafc", "#e9efff", "#f1ebff"],
@@ -20,7 +18,6 @@ export const COSMOS_PALETTES = {
     glow: "rgba(99, 102, 241, 0.34)",
     nebulaPrimary: ["rgba(99, 102, 241, 0.26)", "rgba(99, 102, 241, 0)"],
     nebulaSecondary: ["rgba(14, 165, 233, 0.22)", "rgba(14, 165, 233, 0)"],
-    themeBackground: "rgba(248, 250, 252, 0.45)",
   },
 };
 

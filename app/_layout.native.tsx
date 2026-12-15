@@ -12,9 +12,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import SpotlightNavigation from "../components/spotlight/SpotlightNavigation.native";
 import SiriSearchNavigation from "../components/mcp/SiriSearchNavigation.native";
 import ProxyVpnWidgetSyncHost from "../components/widgets/ProxyVpnWidgetSyncHost";
-import CosmosBackdrop from "../components/cosmos/CosmosBackdrop.native";
 import CosmicLogoutHost from "../components/cosmos/CosmicLogoutHost.native";
-import { getCosmosPalette } from "../components/cosmos/cosmosModel";
 import { appHeaderBlurTargetRef } from "../components/Header/appHeaderBlurTarget";
 import useIosCoursesVisibility from "../hooks/useIosCoursesVisibility";
 import { syncIosCourseVisibility } from "../services/courses/iosCourseVisibility.native";
@@ -37,28 +35,25 @@ export default function RootLayout() {
         ...(isDarkMode ? MD3DarkTheme.colors : MD3LightTheme.colors),
         primary: "#3f51b5",
         secondary: "#00a86b",
-        // Translúcido para que el fondo cósmico se vea detrás de cada pantalla.
-        background: getCosmosPalette(isDarkMode).themeBackground,
       },
     }),
     [isDarkMode],
   );
 
-  // El tema de navegación pinta un gris (#F2F2F2) o negro detrás de cada pantalla:
-  // transparente, para que el fondo cósmico se vea en toda la app.
+  // Cada pantalla usa el fondo del tema de Paper (claro u oscuro); las estrellas solo
+  // viven en el menú principal y el login (CosmosScreen).
   const navigationTheme = useMemo(() => {
     const base = isDarkMode ? DarkTheme : DefaultTheme;
-    return { ...base, colors: { ...base.colors, background: "transparent" } };
-  }, [isDarkMode]);
+    return { ...base, colors: { ...base.colors, background: theme.colors.background } };
+  }, [isDarkMode, theme]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <PaperProvider theme={theme}>
-          <CosmosBackdrop isDarkMode={isDarkMode} />
           <ThemeProvider value={navigationTheme}>
             <BlurTargetView ref={appHeaderBlurTargetRef} style={{ flex: 1 }}>
-              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "transparent" } }}>
+              <Stack screenOptions={{ headerShown: false }}>
                 {/* Al abrir la app, index redirige a (normal): sin animación de "cambio de página"
                     para que el splash pase directo al viaje del login. */}
                 <Stack.Screen name="index" options={{ animation: "none" }} />

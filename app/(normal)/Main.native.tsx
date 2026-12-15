@@ -8,7 +8,12 @@ import { ActivityIndicator, Surface, Text, useTheme } from "react-native-paper";
 
 import CadeteNavigator from "../../components/cadete/CadeteNavigator";
 import EmpresaNavigator from "../../components/empresa/EmpresaNavigator";
-import LoginArrivalScene from "../../components/loguin/LoginArrivalScene.native";
+import LoginArrivalScene, {
+  LOGIN_ARRIVAL_REDUCED_MS,
+  LOGIN_ARRIVAL_TOTAL_MS,
+} from "../../components/loguin/LoginArrivalScene.native";
+import { consumeLoginArrival } from "../../components/loguin/loginArrivalHandoff";
+import CosmosScreen from "../../components/cosmos/CosmosScreen.native";
 import Loguin from "../../components/loguin/Loguin.native";
 import MenuPrincipal from "../../components/Main/MenuPrincipal.native";
 import { userHasEmpresaRole } from "../../components/navigator/sessionRoute";
@@ -155,7 +160,16 @@ const getRequiredBuildNumber = async (propertyKey: string) => {
   throw lastError ?? new Error("No se pudo consultar la versión mínima");
 };
 
+// Solo el menú principal (y el login que vive aquí) tiene el cielo de estrellas detrás.
 export default function IndexScreen() {
+  return (
+    <CosmosScreen>
+      <MainScreenContent />
+    </CosmosScreen>
+  );
+}
+
+function MainScreenContent() {
   const theme = useTheme();
   const reducedMotion = useSystemReducedMotion();
   const statusBarStyle =
@@ -172,7 +186,10 @@ export default function IndexScreen() {
     currentBuildNumber: null as number | null,
     requiredBuildNumber: null as number | null,
   });
-  const [loginArrivalPending, setLoginArrivalPending] = React.useState(false);
+  // Si el despegue terminó en el login de (auth), el menú llega con su transición.
+  const [loginArrivalPending, setLoginArrivalPending] = React.useState(() =>
+    consumeLoginArrival(Meteor.userId()),
+  );
   const [loginFlightCompletedFor, setLoginFlightCompletedFor] = React.useState<string | null>(
     () => Meteor.userId(),
   );
@@ -238,9 +255,10 @@ export default function IndexScreen() {
       return;
     }
 
+    // Se mantiene hasta que la llegada del menú termina por completo.
     const timeout = setTimeout(
       () => setLoginArrivalPending(false),
-      reducedMotion ? 160 : 320,
+      (reducedMotion ? LOGIN_ARRIVAL_REDUCED_MS : LOGIN_ARRIVAL_TOTAL_MS) + 80,
     );
     return () => clearTimeout(timeout);
   }, [
@@ -731,6 +749,16 @@ export default function IndexScreen() {
           onLaunchComplete={handleLoginLaunchComplete}
           reducedMotion={reducedMotion}
         />
+      </>
+    );
+  }
+
+  if (userId && !ready && loginArrivalPending) {
+    // Recién llegados del despegue: se espera sobre las estrellas, sin pantalla de carga.
+    return (
+      <>
+        <PushNotificationDialogHost />
+        <StatusBar barStyle={statusBarStyle} />
       </>
     );
   }
