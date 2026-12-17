@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import DrawerBlurShell from "./DrawerBlurShell";
 import { isMCPAdmin, isPrincipalAdmin } from "../../services/mcp/mcpAccess";
 import useIosCoursesVisibility from "../../hooks/useIosCoursesVisibility";
+import useTodusAccess from "../todus/useTodusAccess";
 import { shouldShowCoursesOnPlatform } from "../../services/courses/iosCourseVisibilityConfig";
 
 const CARD_PRESS_IN_DURATION_MS = 140;
@@ -379,6 +380,7 @@ const DrawerOptionsAlls = ({
   const isLandscapeDrawer = width > height;
   const isAdmin = user?.profile?.role === "admin" || isPrincipalAdmin(user);
   const canAccessMCP = isMCPAdmin(user);
+  const canAccessTodus = useTodusAccess();
   const isProfessor = user?.profile?.role === "profesor";
   const isSuperAdmin = isPrincipalAdmin(user);
   const courseVisibility = useIosCoursesVisibility();
@@ -433,6 +435,16 @@ const DrawerOptionsAlls = ({
         items: buildServiceItems(user, showCourses),
       },
       {
+        title: "Mensajería",
+        items: canAccessTodus ? [
+          {
+            label: "Todus",
+            icon: "message-text-outline",
+            href: "/(normal)/Todus",
+          },
+        ] : [],
+      },
+      {
         title: "Automatización",
         items: canAccessMCP ? [
           {
@@ -466,7 +478,7 @@ const DrawerOptionsAlls = ({
     }
 
     return result.filter((section) => section.items.length > 0);
-  }, [canAccessMCP, isAdmin, isProfessor, isSuperAdmin, showCourses, user]);
+  }, [canAccessMCP, canAccessTodus, isAdmin, isProfessor, isSuperAdmin, showCourses, user]);
 
   const headerNode = (
     <ImageBackground

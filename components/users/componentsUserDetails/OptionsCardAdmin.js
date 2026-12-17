@@ -22,6 +22,7 @@ const ADMIN_OPTIONS_FIELDS = {
 	permiteEmpresa: 1,
 	permiteRemesas: 1,
 	subscipcionPelis: 1,
+	tieneAccesoTodus: 1,
 	vpn: 1,
 	vpn2mbConnected: 1,
 	vpnplusConnected: 1,
@@ -84,6 +85,20 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 		Meteor.users.update(targetId, { $set: { [key]: !current } }, (error) => {
 			if (error) {
 				console.warn('Meteor.users.update error:', key, error);
+			}
+		});
+	};
+
+	// El flag de Todus solo lo cambia un admin por metodo (el cliente no puede escribirlo).
+	const toggleTodusAccess = (current) => {
+		const targetId = userDoc?._id || item?._id;
+		if (!targetId) {
+			return;
+		}
+
+		Meteor.call('users.adminSetTodusAccess', targetId, !current, (error) => {
+			if (error) {
+				console.warn('users.adminSetTodusAccess error:', error);
 			}
 		});
 	};
@@ -214,6 +229,14 @@ const OptionsCardAdmin = ({ item, styles, accentColor }) => {
 							description="Habilita acceso al catálogo y módulo de películas."
 							value={currentUser?.subscipcionPelis}
 							onToggle={() => toggleFlag('subscipcionPelis', currentUser?.subscipcionPelis)}
+						/>
+
+						<OptionRow
+							icon="message-text-outline"
+							label="Acceso a Todus"
+							description="Permite vincular su número de toDus y chatear desde VIDKAR."
+							value={currentUser?.tieneAccesoTodus === true}
+							onToggle={() => toggleTodusAccess(currentUser?.tieneAccesoTodus === true)}
 						/>
 
 						<Divider style={ui.divider} />

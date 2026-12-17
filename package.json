@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@bacons/apple-targets": "^4.0.6",
+    "@config-plugins/react-native-webrtc": "^15.0.2",
     "@expo/metro-runtime": "~58.0.17",
     "@expo/ui": "~58.0.27",
     "@expo/vector-icons": "^15.0.3",
@@ -40,6 +41,7 @@
     "expo-build-properties": "~58.0.12",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.15",
+    "expo-contacts": "~58.0.12",
     "expo-crypto": "~58.0.7",
     "expo-dev-client": "~58.0.18",
     "expo-document-picker": "~58.0.4",
@@ -80,6 +82,7 @@
     "react-native-svg": "15.16.0",
     "react-native-vlc-media-player": "^1.0.98",
     "react-native-web": "^0.21.4",
+    "react-native-webrtc": "^155.0.2",
     "react-native-worklets": "0.13.0",
     "vidkar-mcp": "file:modules/vidkar-mcp",
     "vidkar-spotlight": "file:modules/vidkar-spotlight"

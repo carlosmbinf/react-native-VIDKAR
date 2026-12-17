@@ -81,6 +81,7 @@ export default function NormalLayout() {
       <Stack.Screen name="PedidosComerciosList" />
       <Stack.Screen name="Servidores" />
       <Stack.Screen name="Mensajes" />
+      <Stack.Screen name="Todus" />
       <Stack.Screen name="Mensaje" />
       <Stack.Screen name="SiriSearch" />
       <Stack.Screen name="Ventas" />

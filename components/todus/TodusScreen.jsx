@@ -1,0 +1,546 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { LinearGradient } from "expo-linear-gradient";
+import React from "react";
+import {
+  BackHandler,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
+import {
+  ActivityIndicator,
+  Button,
+  IconButton,
+  Searchbar,
+  Surface,
+  Text,
+  TextInput,
+  useTheme,
+} from "react-native-paper";
+import Animated, {
+  FadeIn,
+  LinearTransition,
+  ZoomIn,
+} from "react-native-reanimated";
+
+import AppHeader, { MENU_PRINCIPAL_HEADER_COLOR } from "../Header/AppHeader";
+import TodusChat from "./TodusChat";
+import TodusCallScreen from "./TodusCallScreen";
+import TodusProfile from "./TodusProfile";
+import { useTodusCallSignals } from "./useTodusCalls";
+import { NewChatSheet, NewGroupSheet, useConfirmSheet } from "./TodusSheets";
+import {
+  AnimatedTabs,
+  ExpandableFab,
+  PersonAvatar,
+  PressableScale,
+  PulseDot,
+  TODUS_GRADIENT,
+} from "./TodusUi";
+import {
+  fmtLastSeen,
+  fmtListTime,
+  isOnline,
+  peerLabel,
+  presenceLabel,
+} from "./todusFormat";
+import useTodusAccess, { callTodus, todusErrorMessage } from "./useTodusAccess";
+import { useTodusLists } from "./useTodusData";
+
+const TODUS_HEADER_COLOR = MENU_PRINCIPAL_HEADER_COLOR; // mismo cristal que el menú principal
+const isGroupJid = (jid) => /@muclight\./.test(jid || "");
+
+// ---- vinculacion ------------------------------------------------------------
+
+function LinkAccount() {
+  const theme = useTheme();
+  const [phone, setPhone] = React.useState("");
+  const [code, setCode] = React.useState("");
+  const [step, setStep] = React.useState("phone");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const digits = phone.replace(/\D/g, "");
+
+  const run = async (method, ...args) => {
+    setBusy(true);
+    setError("");
+    try {
+      await callTodus(method, ...args);
+      return true;
+    } catch (e) {
+      setError(todusErrorMessage(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
+      <Animated.View entering={ZoomIn.duration(260)}>
+        <Surface elevation={2} style={styles.linkCard}>
+          <LinearGradient colors={TODUS_GRADIENT} style={styles.linkBadge}>
+            <Text style={styles.linkBadgeText}>T</Text>
+          </LinearGradient>
+          <Text variant="titleLarge">Vincula tu toDus</Text>
+          <Text style={{ color: theme.colors.onSurfaceVariant }} variant="bodyMedium">
+            Usa tu número de toDus con código de país y sin +. Te llegará un SMS con un código. Tus credenciales se
+            guardan cifradas en el servidor.
+          </Text>
+          {step === "phone" ? (
+            <>
+              <TextInput autoFocus keyboardType="number-pad" label="Número (ej. 5355123456)" mode="outlined" onChangeText={setPhone} value={phone} />
+              <Button
+                disabled={busy || digits.length < 8}
+                loading={busy}
+                mode="contained"
+                onPress={async () => {
+                  if (await run("todus.account.reserve", digits)) setStep("code");
+                }}
+              >
+                Enviar código
+              </Button>
+            </>
+          ) : (
+            <>
+              <TextInput autoFocus keyboardType="number-pad" label={`Código enviado a +${digits}`} maxLength={8} mode="outlined" onChangeText={setCode} value={code} />
+              <Button disabled={busy || code.trim().length < 4} loading={busy} mode="contained" onPress={() => run("todus.account.register", digits, code.trim())}>
+                Vincular
+              </Button>
+              <Button disabled={busy} onPress={() => { setStep("phone"); setCode(""); setError(""); }}>
+                Cambiar número
+              </Button>
+            </>
+          )}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </Surface>
+      </Animated.View>
+    </KeyboardAvoidingView>
+  );
+}
+
+// ---- cabecera de resumen -------------------------------------------------------
+
+function Hero({ status, stats }) {
+  const connected = status?.online;
+  return (
+    <Animated.View entering={ZoomIn.duration(260)}>
+      <LinearGradient colors={["#0f766e", "#0d9488", "#2dd4bf"]} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.hero}>
+        <View style={styles.heroTop}>
+          <View style={styles.heroStatus}>
+            <PulseDot color={connected ? "#4ade80" : "#fbbf24"} pulse={!!connected} ringColor="rgba(255,255,255,0.9)" size={12} />
+            <Text style={styles.heroStatusText}>
+              {connected ? "Conectado" : status?.connecting ? "Conectando…" : "Desconectado"}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.heroPhone}>{status?.phone ? `+${status.phone}` : "toDus"}</Text>
+        <View style={styles.heroStats}>
+          {stats.map((s, i) => (
+            <Animated.View entering={ZoomIn.delay(120 + i * 80).duration(260)} key={s.label} style={styles.heroStat}>
+              <Text style={styles.heroStatValue}>{s.value}</Text>
+              <Text style={styles.heroStatLabel}>{s.label}</Text>
+            </Animated.View>
+          ))}
+        </View>
+      </LinearGradient>
+    </Animated.View>
+  );
+}
+
+function OnlineStrip({ contacts, onOpen }) {
+  const theme = useTheme();
+  if (!contacts.length) return null;
+  return (
+    <View style={styles.strip}>
+      <Text style={[styles.stripTitle, { color: theme.colors.onSurfaceVariant }]}>EN LÍNEA AHORA</Text>
+      <ScrollView contentContainerStyle={styles.stripContent} horizontal showsHorizontalScrollIndicator={false}>
+        {contacts.map((c, i) => (
+          <Animated.View entering={ZoomIn.delay(i * 60).duration(260)} key={c.jid}>
+            <PressableScale onPress={() => onOpen(c.jid)} style={styles.stripItem}>
+              <PersonAvatar jid={c.jid} label={peerLabel(c.name, c.jid)} online ring size={52} />
+              <Text numberOfLines={1} style={styles.stripName} variant="labelSmall">
+                {peerLabel(c.name, c.jid).split(" ")[0]}
+              </Text>
+            </PressableScale>
+          </Animated.View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+// ---- pantalla ---------------------------------------------------------------
+
+// Capa global de llamadas: escucha señales de toDus y muestra la pantalla de llamada.
+function CallLayer() {
+  const { contacts } = useTodusLists();
+  useTodusCallSignals();
+  return <TodusCallScreen contacts={contacts} />;
+}
+
+export default function TodusScreen() {
+  return (
+    <>
+      <TodusScreenBody />
+      <CallLayer />
+    </>
+  );
+}
+
+function TodusScreenBody() {
+  const theme = useTheme();
+  const hasAccess = useTodusAccess();
+  const data = useTodusLists();
+
+  const [selected, setSelected] = React.useState(null);
+  const [profileJid, setProfileJid] = React.useState(null);
+  const [tab, setTab] = React.useState("chats");
+  const [query, setQuery] = React.useState("");
+  const [onlineOnly, setOnlineOnly] = React.useState(false);
+  const [sortByLast, setSortByLast] = React.useState(false);
+  const [syncing, setSyncing] = React.useState(false);
+  const [sheet, setSheet] = React.useState(null); // 'chat' | 'group'
+
+  // Atras de Android: del chat a la lista antes de salir de la pantalla.
+  React.useEffect(() => {
+    if (!selected && !profileJid) return undefined;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (profileJid) setProfileJid(null);
+      else setSelected(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selected, profileJid]);
+
+  const contactByJid = React.useMemo(() => new Map(data.contacts.map((c) => [c.jid, c])), [data.contacts]);
+  const roomByJid = React.useMemo(() => new Map(data.rooms.map((r) => [r.jid, r])), [data.rooms]);
+
+  const q = query.trim().toLowerCase();
+  const matches = (label, jid) => !q || label.toLowerCase().includes(q) || String(jid).includes(q);
+
+  const chatItems = data.conversations
+    .map((c) => {
+      const room = isGroupJid(c.peerJid);
+      return {
+        key: c.peerJid,
+        jid: c.peerJid,
+        room,
+        label: room ? roomByJid.get(c.peerJid)?.name || "Grupo" : peerLabel(contactByJid.get(c.peerJid)?.name, c.peerJid),
+        conv: c,
+      };
+    })
+    .filter((i) => matches(i.label, i.jid));
+
+  const contactItems = React.useMemo(() => {
+    const list = data.contacts
+      .map((c) => ({ key: c.jid, jid: c.jid, label: peerLabel(c.name, c.jid), contact: c }))
+      .filter((i) => matches(i.label, i.jid) && (!onlineOnly || isOnline(i.contact.presence)));
+    list.sort((a, b) => {
+      if (sortByLast) {
+        const av = isOnline(a.contact.presence) ? Infinity : new Date(a.contact.lastSeenAt || 0).getTime();
+        const bv = isOnline(b.contact.presence) ? Infinity : new Date(b.contact.lastSeenAt || 0).getTime();
+        if (av !== bv) return bv > av ? 1 : -1;
+      }
+      return a.label.localeCompare(b.label, "es");
+    });
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.contacts, q, onlineOnly, sortByLast]);
+
+  const roomItems = data.rooms
+    .filter((r) => matches(r.name || "", r.jid))
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "", "es"))
+    .map((r) => ({ key: r.jid, jid: r.jid, room: true, label: r.name || "Grupo", roomDoc: r }));
+
+  const toggleSort = async () => {
+    const next = !sortByLast;
+    setSortByLast(next);
+    if (!next) return;
+    setSyncing(true);
+    try {
+      await callTodus("todus.contacts.syncLastSeen");
+    } catch {
+      // el orden usa lo ya conocido
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const [confirm, confirmNode] = useConfirmSheet();
+  const unlink = () =>
+    confirm({
+      confirmLabel: "Desvincular",
+      destructive: true,
+      icon: "link-off",
+      message: "Se borrarán tus credenciales y los mensajes guardados en VIDKAR.",
+      onConfirm: async () => {
+        try {
+          await callTodus("todus.account.unlink");
+          setSelected(null);
+        } catch (e) {
+          confirm({ title: "Todus", message: todusErrorMessage(e), confirmLabel: "Entendido", hideCancel: true });
+        }
+      },
+      title: "Desvincular número",
+    });
+
+  const header = (props) => <AppHeader backgroundColor={TODUS_HEADER_COLOR} backHref="/(normal)/Main" showBackButton {...props} />;
+  const root = { backgroundColor: theme.colors.background };
+  const centered = (children) => <View style={[styles.flex, styles.center]}>{children}</View>;
+
+  // ---- sin acceso / cargando / sin vincular ----------------------------------
+  if (!hasAccess) {
+    return (
+      <View style={[styles.flex, root]}>
+        {header({ title: "Todus" })}
+        {centered(<Text style={styles.muted}>Todus no está habilitado en tu cuenta. Pide a un administrador que active el acceso.</Text>)}
+      </View>
+    );
+  }
+  if (!data.ready) {
+    return (
+      <View style={[styles.flex, root]}>
+        {header({ title: "Todus" })}
+        {centered(<ActivityIndicator />)}
+      </View>
+    );
+  }
+  if (!data.status?.linked) {
+    return (
+      <View style={[styles.flex, root]}>
+        {header({ title: "Todus", subtitle: "Vincular cuenta" })}
+        <LinkAccount />
+      </View>
+    );
+  }
+
+  // ---- perfil -----------------------------------------------------------------
+  if (profileJid) {
+    return (
+      <View style={[styles.flex, root]}>
+        <TodusProfile
+          contact={contactByJid.get(profileJid)}
+          jid={profileJid}
+          onBack={() => setProfileJid(null)}
+          onChat={(j) => {
+            setProfileJid(null);
+            setSelected(j);
+          }}
+          onOpenGroup={(j) => {
+            setProfileJid(null);
+            setSelected(j);
+          }}
+        />
+      </View>
+    );
+  }
+
+  // ---- chat -------------------------------------------------------------------
+  if (selected) {
+    return (
+      <View style={[styles.flex, root]}>
+        <TodusChat
+          contact={contactByJid.get(selected)}
+          contacts={data.contacts}
+          headerColor={TODUS_HEADER_COLOR}
+          myJid={`${data.status.phone}@im.todus.cu`}
+          onBack={() => setSelected(null)}
+          onOpenProfile={() => setProfileJid(selected)}
+          peerJid={selected}
+          room={roomByJid.get(selected)}
+        />
+      </View>
+    );
+  }
+
+  // ---- lista ------------------------------------------------------------------
+  const unread = data.conversations.reduce((n, c) => n + (c.unread || 0), 0);
+  const onlineContacts = data.contacts.filter((c) => isOnline(c.presence));
+  const items = tab === "chats" ? chatItems : tab === "contacts" ? contactItems : roomItems;
+
+  const renderItem = ({ item, index }) => {
+    const contact = item.contact || contactByJid.get(item.jid);
+    const online = !item.room && isOnline(contact?.presence);
+    let secondary = "";
+    if (tab === "chats") {
+      const mine = item.conv.lastDirection === "out";
+      const who = item.room && !mine && item.conv.lastSenderJid ? `${peerLabel(contactByJid.get(item.conv.lastSenderJid)?.name, item.conv.lastSenderJid).split(" ")[0]}: ` : "";
+      secondary = `${mine ? "Tú: " : who}${item.conv.lastBody || ""}`;
+    } else if (tab === "contacts") {
+      secondary = contact?.blocked
+        ? "bloqueado"
+        : online
+        ? presenceLabel(contact.presence) || "en línea"
+        : contact?.lastSeenAt
+          ? fmtLastSeen(contact.lastSeenAt)
+          : contact?.statusText || "";
+    } else if (item.roomDoc?.memberCount) {
+      secondary = `${item.roomDoc.memberCount} miembros`;
+    }
+    const hasUnread = tab === "chats" && item.conv.unread > 0;
+    return (
+      <Animated.View entering={ZoomIn.delay(Math.min(index, 8) * 45).duration(260)} layout={LinearTransition.duration(220)}>
+        <PressableScale onPress={() => setSelected(item.jid)} scaleTo={0.98} style={styles.rowInner}>
+          <PersonAvatar group={item.room} jid={item.jid} label={item.label} online={online} size={50} uri={contact?.picUrl || undefined} />
+          <View style={styles.rowText}>
+            <Text numberOfLines={1} style={hasUnread ? styles.rowTitleUnread : undefined} variant="titleSmall">
+              {item.label}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={{ color: hasUnread ? theme.colors.onSurface : theme.colors.onSurfaceVariant, fontWeight: hasUnread ? "600" : "400" }}
+              variant="bodySmall"
+            >
+              {secondary}
+            </Text>
+          </View>
+          {tab === "contacts" ? (
+            <PressableScale onPress={() => setProfileJid(item.jid)} scaleTo={0.85} style={styles.profileBtn}>
+              <MaterialCommunityIcons color="#0d9488" name="account-circle-outline" size={26} />
+            </PressableScale>
+          ) : null}
+          {tab === "chats" ? (
+            <View style={styles.rowMeta}>
+              <Text style={{ color: hasUnread ? "#0d9488" : theme.colors.outline, fontWeight: hasUnread ? "700" : "400" }} variant="labelSmall">
+                {fmtListTime(item.conv.lastAt)}
+              </Text>
+              {hasUnread ? (
+                <Animated.View entering={ZoomIn.duration(260)} key={`u-${item.conv.unread}`} style={styles.unread}>
+                  <Text style={styles.unreadText}>{item.conv.unread}</Text>
+                </Animated.View>
+              ) : null}
+            </View>
+          ) : null}
+        </PressableScale>
+      </Animated.View>
+    );
+  };
+
+  return (
+    <View style={[styles.flex, root]}>
+      {header({
+        title: "Todus",
+        subtitle: data.status.online ? `Conectado · +${data.status.phone}` : data.status.connecting ? "Conectando…" : "Desconectado",
+        actions: <IconButton icon="link-off" iconColor="#fff" onPress={unlink} />,
+      })}
+      <Animated.View entering={FadeIn.delay(80)}>
+        <Searchbar elevation={0} onChangeText={setQuery} placeholder="Buscar chats, contactos o grupos" style={styles.search} value={query} />
+      </Animated.View>
+      <AnimatedTabs
+        onChange={setTab}
+        tabs={[
+          { value: "chats", label: "Chats", badge: unread || undefined },
+          { value: "contacts", label: "Contactos" },
+          { value: "groups", label: "Grupos" },
+        ]}
+        value={tab}
+      />
+      {tab === "contacts" ? (
+        <Animated.View entering={ZoomIn.duration(260)} style={styles.chips}>
+          <FilterChip active={!onlineOnly} label="Todos" onPress={() => setOnlineOnly(false)} />
+          <FilterChip active={onlineOnly} label={`En línea (${onlineContacts.length})`} onPress={() => setOnlineOnly(true)} />
+          <FilterChip active={sortByLast} icon={syncing ? "loading" : "clock-outline"} label={syncing ? "Consultando…" : "Últ. conexión"} onPress={toggleSort} />
+        </Animated.View>
+      ) : null}
+      <Animated.FlatList
+        contentContainerStyle={styles.listContent}
+        data={items}
+        itemLayoutAnimation={LinearTransition}
+        key={tab}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(i) => i.key}
+        ListEmptyComponent={
+          <Animated.View entering={FadeIn.delay(150)} style={styles.emptyBox}>
+            <Text style={styles.emptyEmoji}>{tab === "contacts" && onlineOnly ? "😴" : "💬"}</Text>
+            <Text style={styles.muted}>{tab === "contacts" && onlineOnly ? "Ningún contacto en línea ahora." : "Nada por aquí todavía."}</Text>
+          </Animated.View>
+        }
+        ListHeaderComponent={
+          tab === "chats" && !q ? (
+            <View>
+              <Hero
+                stats={[
+                  { label: "Chats", value: data.conversations.length },
+                  { label: "En línea", value: onlineContacts.length },
+                  { label: "Grupos", value: data.rooms.length },
+                ]}
+                status={data.status}
+              />
+              <OnlineStrip contacts={onlineContacts} onOpen={setSelected} />
+            </View>
+          ) : null
+        }
+        renderItem={renderItem}
+      />
+      <ExpandableFab
+        actions={[
+          { label: "Nuevo grupo", icon: "account-multiple-plus-outline", onPress: () => setSheet("group") },
+          { label: "Nuevo chat", icon: "message-plus-outline", onPress: () => setSheet("chat") },
+        ]}
+      />
+      <NewChatSheet contacts={data.contacts} onClose={() => setSheet(null)} onStart={setSelected} visible={sheet === "chat"} />
+      <NewGroupSheet contacts={data.contacts} onClose={() => setSheet(null)} onCreated={setSelected} visible={sheet === "group"} />
+      {confirmNode}
+    </View>
+  );
+}
+
+function FilterChip({ active, icon, label, onPress }) {
+  const theme = useTheme();
+  return (
+    <PressableScale onPress={onPress} scaleTo={0.94}>
+      <View
+        style={[
+          styles.chip,
+          active
+            ? { backgroundColor: "#0d9488", borderColor: "#0d9488" }
+            : { backgroundColor: "transparent", borderColor: theme.colors.outlineVariant },
+        ]}
+      >
+        <Text style={{ color: active ? "#fff" : theme.colors.onSurface, fontSize: 12, fontWeight: "700" }}>{label}</Text>
+      </View>
+    </PressableScale>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { alignItems: "center", justifyContent: "center", padding: 24 },
+  chip: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingBottom: 6, paddingHorizontal: 14 },
+  demoChip: { backgroundColor: "rgba(0,0,0,0.28)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
+  demoChipText: { color: "#fff", fontSize: 9, fontWeight: "800", letterSpacing: 0.6 },
+  emptyBox: { alignItems: "center", gap: 8, padding: 40 },
+  emptyEmoji: { fontSize: 40 },
+  error: { color: "#dc2626" },
+  flex: { flex: 1 },
+  hero: { borderRadius: 24, marginHorizontal: 14, marginTop: 4, padding: 18 },
+  heroPhone: { color: "#fff", fontSize: 26, fontWeight: "800", letterSpacing: -0.5, marginTop: 10 },
+  heroStat: { alignItems: "center", backgroundColor: "rgba(255,255,255,0.16)", borderRadius: 16, flex: 1, paddingVertical: 10 },
+  heroStatLabel: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontWeight: "600" },
+  heroStats: { flexDirection: "row", gap: 10, marginTop: 14 },
+  heroStatValue: { color: "#fff", fontSize: 22, fontWeight: "800" },
+  heroStatus: { alignItems: "center", flexDirection: "row", gap: 8 },
+  heroStatusText: { color: "#fff", fontWeight: "700" },
+  heroTop: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  linkBadge: { alignItems: "center", borderRadius: 20, height: 56, justifyContent: "center", width: 56 },
+  linkBadgeText: { color: "#fff", fontSize: 28, fontWeight: "800" },
+  linkCard: { borderRadius: 24, gap: 12, margin: 16, padding: 22 },
+  listContent: { paddingBottom: 120 },
+  muted: { opacity: 0.7, textAlign: "center" },
+  rowInner: { alignItems: "center", flexDirection: "row", gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
+  profileBtn: { padding: 4 },
+  rowMeta: { alignItems: "flex-end", gap: 6 },
+  rowText: { flex: 1, gap: 2, minWidth: 0 },
+  rowTitleUnread: { fontWeight: "800" },
+  search: { borderRadius: 16, marginHorizontal: 14, marginTop: 8 },
+  strip: { marginTop: 14 },
+  stripContent: { gap: 14, paddingHorizontal: 16, paddingVertical: 8 },
+  stripItem: { alignItems: "center", gap: 6, width: 64 },
+  stripName: { maxWidth: 64 },
+  stripTitle: { fontSize: 11, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 18 },
+  unread: { alignItems: "center", backgroundColor: "#0d9488", borderRadius: 11, height: 22, justifyContent: "center", minWidth: 22, paddingHorizontal: 6 },
+  unreadText: { color: "#fff", fontSize: 11, fontWeight: "800" },
+});
