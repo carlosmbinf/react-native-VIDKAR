@@ -125,6 +125,17 @@ function LinkAccount() {
 
 function Hero({ status, stats }) {
   const connected = status?.online;
+  const [busy, setBusy] = React.useState(false);
+  const reconnect = async () => {
+    setBusy(true);
+    try {
+      await callTodus("todus.account.connect");
+    } catch {
+      // el motivo queda en status.error (lo publica el servidor)
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Animated.View entering={ZoomIn.duration(260)}>
       <LinearGradient colors={["#0f766e", "#0d9488", "#2dd4bf"]} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.hero}>
@@ -137,6 +148,16 @@ function Hero({ status, stats }) {
           </View>
         </View>
         <Text style={styles.heroPhone}>{status?.phone ? `+${status.phone}` : "toDus"}</Text>
+        {!connected && !status?.connecting && status?.linked ? (
+          <View style={styles.heroErrorRow}>
+            <Text numberOfLines={2} style={styles.heroError}>
+              {status?.error || "Sin conexión con toDus"}
+            </Text>
+            <PressableScale onPress={reconnect} scaleTo={0.94} style={styles.heroRetry}>
+              <Text style={styles.heroRetryText}>{busy ? "…" : "Reconectar"}</Text>
+            </PressableScale>
+          </View>
+        ) : null}
         <View style={styles.heroStats}>
           {stats.map((s, i) => (
             <Animated.View entering={ZoomIn.delay(120 + i * 80).duration(260)} key={s.label} style={styles.heroStat}>
@@ -507,6 +528,10 @@ function FilterChip({ active, icon, label, onPress }) {
 }
 
 const styles = StyleSheet.create({
+  heroError: { color: "#fff", flex: 1, fontSize: 12, opacity: 0.9 },
+  heroErrorRow: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.22)", borderRadius: 12, flexDirection: "row", gap: 10, marginTop: 6, paddingHorizontal: 10, paddingVertical: 6 },
+  heroRetry: { backgroundColor: "#fff", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
+  heroRetryText: { color: "#0f766e", fontSize: 12, fontWeight: "800" },
   center: { alignItems: "center", justifyContent: "center", padding: 24 },
   chip: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingBottom: 6, paddingHorizontal: 14 },

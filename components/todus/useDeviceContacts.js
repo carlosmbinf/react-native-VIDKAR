@@ -1,6 +1,6 @@
 // Carga la agenda del telefono y descubre cuales numeros tienen Todus.
 // toDus no ofrece un directorio: el servidor pregunta por numeros concretos.
-import * as Contacts from "expo-contacts";
+import * as Contacts from "expo-contacts/legacy";
 import React from "react";
 
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
