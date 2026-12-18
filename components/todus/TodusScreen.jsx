@@ -1,7 +1,9 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
+  AppState,
   BackHandler,
   KeyboardAvoidingView,
   Platform,
@@ -210,6 +212,42 @@ function CallLayer() {
   return <TodusCallScreen contacts={contacts} />;
 }
 
+/**
+ * Avisa al servidor si Todus esta a la vista (pantalla enfocada y app activa). Mientras lo
+ * este no se mandan notificaciones push de toDus. Se repite cada minuto por si la conexion
+ * DDP se reabrio (el servidor olvida el estado al cerrarse cada conexion).
+ */
+function useTodusForeground(enabled) {
+  const [focused, setFocused] = React.useState(true);
+  const [appActive, setAppActive] = React.useState(AppState.currentState === "active");
+  useFocusEffect(
+    React.useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, [])
+  );
+  React.useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
+    return () => sub.remove();
+  }, []);
+  const visible = !!enabled && focused && appActive;
+  React.useEffect(() => {
+    if (!enabled) return undefined;
+    const send = () => callTodus("todus.client.active", visible).catch(() => {});
+    send();
+    const timer = visible ? setInterval(send, 60000) : null;
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [enabled, visible]);
+  React.useEffect(
+    () => () => {
+      if (enabled) callTodus("todus.client.active", false).catch(() => {});
+    },
+    [enabled]
+  );
+}
+
 export default function TodusScreen() {
   return (
     <>
@@ -234,6 +272,17 @@ function TodusScreenBody() {
   const [sheet, setSheet] = React.useState(null); // 'chat' | 'group' | 'channel' | 'join' | 'me'
   const [channelSel, setChannelSel] = React.useState(null);
   const [notice, setNotice] = React.useState("");
+  useTodusForeground(hasAccess === true);
+
+  // Al tocar una notificacion de toDus se llega con ?item=<jid>: se abre ese chat.
+  const params = useLocalSearchParams();
+  const pushItem = typeof params?.item === "string" ? params.item : "";
+  React.useEffect(() => {
+    if (!pushItem || !pushItem.includes("@")) return;
+    setProfileJid(null);
+    setChannelSel(null);
+    setSelected(pushItem);
+  }, [pushItem]);
 
   // ---- borrar chats deslizando (con deshacer) ---------------------------------
   // El chat se oculta al instante y se borra en el servidor tras unos segundos,
