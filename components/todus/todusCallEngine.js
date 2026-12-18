@@ -14,16 +14,22 @@
 // El CALL viaja como mensaje tcall y el CHECKING_REQUEST/RESPONSE lo resuelve el servidor.
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
-let W = null;
-try {
-  // Modulo nativo: no existe en Expo Go ni en builds anteriores a su instalacion.
-  W = require("react-native-webrtc");
-} catch {
-  W = null;
+// react-native-webrtc se carga en la primera llamada, no al abrir la app: este motor se
+// importa desde el layout raiz y un fallo del modulo nativo no debe impedir arrancar.
+let W;
+function loadW() {
+  if (W !== undefined) return W;
+  try {
+    // Modulo nativo: no existe en Expo Go ni en builds anteriores a su instalacion.
+    W = require("react-native-webrtc");
+  } catch {
+    W = null;
+  }
+  return W;
 }
 
-export const webrtcAvailable = () => Boolean(W?.RTCPeerConnection);
-export const RTCView = () => W?.RTCView || null;
+export const webrtcAvailable = () => Boolean(loadW()?.RTCPeerConnection);
+export const RTCView = () => loadW()?.RTCView || null;
 
 const QUALITY = 2; // CallQuality por defecto del APK (send/receive = 2)
 const RING_TIMEOUT_MS = 45 * 1000;
@@ -78,7 +84,7 @@ const send = (command) => {
 const randomCallId = () => `${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}`;
 
 async function getMedia(video) {
-  if (!W) return null;
+  if (!loadW()) return null;
   return W.mediaDevices.getUserMedia({
     audio: true,
     video: video ? { facingMode: "user", frameRate: 30, width: 640, height: 480 } : false,
@@ -102,6 +108,7 @@ const ICE_FAIL_GRACE_MS = 30 * 1000; // el APK reintenta ICE y no cuelga por un 
 let iceFailTimer = null;
 
 function createPeer(servers, stream) {
+  loadW();
   // Misma RTCConfiguration que el APK (UNIFIED_PLAN, MAXBUNDLE, rtcpMux REQUIRE, pool 10).
   pc = new W.RTCPeerConnection({
     iceServers: servers,
@@ -291,6 +298,7 @@ export function onSignal(sig) {
 }
 
 async function handleSignal(sig) {
+  loadW();
   const from = sig.fromJid;
   const name = sig.name;
   const payload = sig.payload || "";
