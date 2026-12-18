@@ -16,6 +16,7 @@ import Animated, {
 import AppHeader, { useAppHeaderContentInset } from "../Header/AppHeader";
 import { startCall } from "./todusCallEngine";
 import { useConfirmSheet } from "./TodusSheets";
+import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale, PulseDot } from "./TodusUi";
 import { fmtLastSeen, formatPhone, isOnline, peerLabel, presenceLabel } from "./todusFormat";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
@@ -173,7 +174,7 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
         <Animated.View style={heroStyle}>
           <LinearGradient colors={["#0f766e", "#0d9488", "#5eead4"]} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={[styles.hero, { paddingTop: headerInset }]}>
             <Animated.View entering={ZoomIn.duration(260)}>
-              <PersonAvatar jid={jid} label={name} online={online} ring size={104} uri={c.picUrl || undefined} />
+              <PersonAvatar jid={jid} label={name} online={online} ring size={104} uri={avatarUri(c)} />
             </Animated.View>
             <Animated.View entering={ZoomIn.delay(150).duration(260)} style={styles.heroNameRow}>
               <Text style={styles.heroName}>{name}</Text>

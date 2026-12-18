@@ -2,13 +2,16 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
+import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 
 import { SheetFrame, SheetList, useConfirmSheet } from "./TodusSheets";
+import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale } from "./TodusUi";
-import { peerLabel } from "./todusFormat";
+import { formatPhone, isOnline, peerLabel } from "./todusFormat";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
-const ROLE = { owner: "Propietario", admin: "Admin" };
+const ROLE = { owner: "Propietario", admin: "Admin", member: "Miembro" };
+const ROLE_ORDER = { owner: 0, admin: 1, member: 2 };
 
 export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, room, visible }) {
   const theme = useTheme();
@@ -16,13 +19,42 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
   const [picked, setPicked] = React.useState([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [loading, setLoading] = React.useState(false);
   const [confirm, confirmNode] = useConfirmSheet();
+  const roomJid = room?.jid;
+
+  // Al abrir: pide al servidor miembros (con alias y foto) e info actualizada.
+  React.useEffect(() => {
+    if (!visible || !roomJid) return undefined;
+    let alive = true;
+    setLoading(true);
+    callTodus("todus.groups.reload", roomJid)
+      .catch((e) => alive && setError(todusErrorMessage(e)))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [visible, roomJid]);
+
+  const contactByJid = React.useMemo(() => new Map(contacts.map((c) => [c.jid, c])), [contacts]);
   if (!room) return null;
 
-  const members = room.members || [];
+  // Nombre: el de tu agenda; si no, el alias de toDus; si no, el numero.
+  const nameOf = (jid, alias) => (jid === myJid ? "Tú" : peerLabel(contactByJid.get(jid)?.name || alias, jid));
+  const members = [...(room.members || [])].sort((a, b) => {
+    if (a.jid === myJid) return -1;
+    if (b.jid === myJid) return 1;
+    const ra = ROLE_ORDER[a.affiliation] ?? 3;
+    const rb = ROLE_ORDER[b.affiliation] ?? 3;
+    return ra !== rb ? ra - rb : nameOf(a.jid, a.alias).localeCompare(nameOf(b.jid, b.alias), "es");
+  });
   const memberJids = new Set(members.map((m) => m.jid));
   const canManage = room.myAffiliation === "owner" || room.myAffiliation === "admin";
-  const nameOf = (jid) => (jid === myJid ? "Tú" : peerLabel(contacts.find((c) => c.jid === jid)?.name, jid));
+  const total = members.length || room.memberCount || 0;
+  const adminCount = members.filter((m) => m.affiliation === "owner" || m.affiliation === "admin").length;
+  const knownCount = members.filter((m) => m.jid !== myJid && contactByJid.has(m.jid)).length;
+  const ownerJid = members.find((m) => m.affiliation === "owner")?.jid || room.adminJid;
+  const ownerMember = members.find((m) => m.jid === ownerJid);
   const candidates = contacts.filter((c) => !memberJids.has(c.jid));
 
   const run = async (fn) => {
@@ -95,28 +127,56 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
         </>
       }
       onClose={onClose}
-      subtitle={room.subject || `${members.length || room.memberCount || 0} miembros`}
+      subtitle={adding ? "Elige contactos para añadir" : undefined}
       title={adding ? "Añadir miembros" : room.name || "Grupo"}
       visible={visible}
     >
       {!adding ? (
-        <View style={styles.hero}>
-          <PersonAvatar group jid={room.jid} label={room.name || "Grupo"} size={72} />
+        <Animated.View entering={FadeIn.duration(220)} style={styles.hero}>
+          <Animated.View entering={ZoomIn.duration(260)}>
+            <PersonAvatar group jid={room.jid} label={room.name || "Grupo"} ring size={92} uri={avatarUri(room)} />
+          </Animated.View>
+          <Text numberOfLines={2} style={styles.heroName} variant="titleLarge">{room.name || "Grupo"}</Text>
+          {room.subject ? (
+            <Text style={[styles.heroSubject, { color: theme.colors.onSurfaceVariant }]} variant="bodyMedium">{room.subject}</Text>
+          ) : null}
+          <View style={styles.badges}>
+            <Badge icon="shield-account-outline" label={`Eres ${(ROLE[room.myAffiliation] || "miembro").toLowerCase()}`} />
+            {ownerJid ? <Badge icon="crown-outline" label={`Creado por ${nameOf(ownerJid, ownerMember?.alias)}`} /> : null}
+          </View>
+          <View style={styles.stats}>
+            <Stat label="Miembros" value={total} />
+            <Stat label="Admins" value={members.length ? adminCount : "–"} />
+            <Stat label="En tu agenda" value={members.length ? knownCount : "–"} />
+          </View>
+        </Animated.View>
+      ) : null}
+      {!adding ? (
+        <View style={styles.sectionRow}>
+          <Text style={[styles.section, { color: theme.colors.onSurfaceVariant }]}>{`MIEMBROS · ${total}`}</Text>
+          {loading ? <Text style={styles.updating}>Actualizando…</Text> : null}
         </View>
       ) : null}
-      {!adding ? <Text style={[styles.section, { color: theme.colors.onSurfaceVariant }]}>{`MIEMBROS · ${members.length || room.memberCount || 0}`}</Text> : null}
       <SheetList
         data={data}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(m) => m.jid}
-        ListEmptyComponent={adding ? <Text style={[styles.empty, { color: theme.colors.onSurfaceVariant }]}>Todos tus contactos ya están en el grupo.</Text> : null}
-        renderItem={({ item }) => {
-          const label = nameOf(item.jid);
+        ListEmptyComponent={
+          adding ? (
+            <Text style={[styles.empty, { color: theme.colors.onSurfaceVariant }]}>Todos tus contactos ya están en el grupo.</Text>
+          ) : loading ? (
+            <View>{[0, 1, 2].map((i) => <SkeletonRow key={i} />)}</View>
+          ) : (
+            <Text style={[styles.empty, { color: theme.colors.onSurfaceVariant }]}>No se pudieron cargar los miembros.</Text>
+          )
+        }
+        renderItem={({ item, index }) => {
+          const label = nameOf(item.jid, item.alias);
           if (adding) {
             const on = picked.includes(item.jid);
             return (
               <PressableScale onPress={() => toggle(item.jid)} scaleTo={0.98} style={styles.person}>
-                <PersonAvatar jid={item.jid} label={label} size={42} uri={item.picUrl || undefined} />
+                <PersonAvatar jid={item.jid} label={label} size={42} uri={avatarUri(item)} />
                 <Text numberOfLines={1} style={styles.flex} variant="titleSmall">{label}</Text>
                 <View style={[styles.check, on && styles.checkOn]}>
                   {on ? <MaterialCommunityIcons color="#fff" name="check" size={16} /> : null}
@@ -124,19 +184,40 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
               </PressableScale>
             );
           }
+          const contact = contactByJid.get(item.jid);
+          const me = item.jid === myJid;
+          const phone = formatPhone(item.jid.split("@")[0]);
+          // Debajo del nombre: el alias de toDus si difiere del de tu agenda, y el numero.
+          const aliasLine = item.alias && contact?.name && item.alias !== contact.name ? `~${item.alias} · ` : "";
+          const detail = me ? "Tu cuenta" : `${aliasLine}${phone}`;
+          const role = item.affiliation === "owner" || item.affiliation === "admin" ? ROLE[item.affiliation] : "";
           return (
-            <View style={styles.person}>
-              <PersonAvatar jid={item.jid} label={label} size={42} />
+            <Animated.View entering={FadeIn.delay(Math.min(index, 10) * 35).duration(220)} style={styles.person}>
+              <PersonAvatar
+                jid={item.jid}
+                label={label}
+                online={!me && isOnline(contact?.presence)}
+                size={44}
+                uri={avatarUri(contact?.avatarKey ? contact : item)}
+              />
               <View style={styles.flex}>
-                <Text numberOfLines={1} variant="titleSmall">{label}</Text>
-                {ROLE[item.affiliation] ? <Text style={styles.role}>{ROLE[item.affiliation]}</Text> : null}
+                <Text numberOfLines={1} style={styles.personName} variant="titleSmall">{label}</Text>
+                <Text numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">{detail}</Text>
+                {item.description && !me ? (
+                  <Text numberOfLines={1} style={[styles.personBio, { color: theme.colors.outline }]} variant="bodySmall">{item.description}</Text>
+                ) : null}
               </View>
-              {canManage && item.jid !== myJid && item.affiliation !== "owner" ? (
-                <PressableScale disabled={busy} onPress={() => remove(item.jid)} scaleTo={0.85} style={styles.removeBtn}>
+              {role ? (
+                <View style={[styles.rolePill, item.affiliation === "owner" && styles.rolePillOwner]}>
+                  <Text style={[styles.role, item.affiliation === "owner" && styles.roleOwner]}>{role}</Text>
+                </View>
+              ) : null}
+              {canManage && !me && item.affiliation !== "owner" ? (
+                <PressableScale accessibilityLabel={`Expulsar a ${label}`} disabled={busy} onPress={() => remove(item.jid)} scaleTo={0.85} style={styles.removeBtn}>
                   <MaterialCommunityIcons color="#dc2626" name="account-remove-outline" size={20} />
                 </PressableScale>
               ) : null}
-            </View>
+            </Animated.View>
           );
         }}
         style={styles.list}
@@ -147,7 +228,59 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
   );
 }
 
+function Badge({ icon, label }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.badge, { backgroundColor: theme.colors.surfaceVariant }]}>
+      <MaterialCommunityIcons color="#0d9488" name={icon} size={14} />
+      <Text numberOfLines={1} style={styles.badgeText}>{label}</Text>
+    </View>
+  );
+}
+
+function Stat({ label, value }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.stat, { backgroundColor: theme.colors.surfaceVariant }]}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={[styles.statLabel, { color: theme.colors.onSurfaceVariant }]}>{label}</Text>
+    </View>
+  );
+}
+
+function SkeletonRow() {
+  const theme = useTheme();
+  const bg = { backgroundColor: theme.colors.surfaceVariant };
+  return (
+    <View style={styles.person}>
+      <View style={[styles.skelAvatar, bg]} />
+      <View style={[styles.flex, { gap: 6 }]}>
+        <View style={[styles.skelLine, bg, { width: "55%" }]} />
+        <View style={[styles.skelLine, bg, { width: "35%" }]} />
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  badge: { alignItems: "center", borderRadius: 12, flexDirection: "row", gap: 5, maxWidth: "100%", paddingHorizontal: 10, paddingVertical: 5 },
+  badgeText: { fontSize: 12, fontWeight: "700" },
+  badges: { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 4 },
+  heroName: { fontWeight: "800", marginTop: 8, textAlign: "center" },
+  heroSubject: { textAlign: "center" },
+  personBio: { fontStyle: "italic" },
+  personName: { fontWeight: "700" },
+  rolePill: { backgroundColor: "rgba(13,148,136,0.14)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
+  rolePillOwner: { backgroundColor: "rgba(245,158,11,0.16)" },
+  roleOwner: { color: "#d97706" },
+  sectionRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginTop: 6 },
+  skelAvatar: { borderRadius: 22, height: 44, opacity: 0.6, width: 44 },
+  skelLine: { borderRadius: 6, height: 10, opacity: 0.6 },
+  stat: { alignItems: "center", borderRadius: 16, flex: 1, paddingVertical: 10 },
+  statLabel: { fontSize: 11, fontWeight: "600" },
+  statValue: { fontSize: 20, fontWeight: "800" },
+  stats: { flexDirection: "row", gap: 8, marginTop: 10, width: "100%" },
+  updating: { color: "#0d9488", fontSize: 11, fontWeight: "700" },
   btn: { alignItems: "center", borderRadius: 16, flex: 1, flexDirection: "row", gap: 6, justifyContent: "center", paddingVertical: 13 },
   btnDanger: { backgroundColor: "rgba(220,38,38,0.12)", flex: 0.6 },
   btnPrimary: { backgroundColor: "#0d9488" },
@@ -158,8 +291,8 @@ const styles = StyleSheet.create({
   empty: { padding: 20, textAlign: "center" },
   error: { color: "#dc2626" },
   flex: { flex: 1 },
-  hero: { alignItems: "center", paddingVertical: 4 },
-  list: { flexGrow: 0, maxHeight: 300 },
+  hero: { alignItems: "center", gap: 4, paddingVertical: 4 },
+  list: { flexGrow: 0, maxHeight: 380 },
   person: { alignItems: "center", flexDirection: "row", gap: 12, paddingVertical: 7 },
   removeBtn: { backgroundColor: "rgba(220,38,38,0.1)", borderRadius: 14, padding: 8 },
   role: { color: "#0d9488", fontSize: 12, fontWeight: "700" },

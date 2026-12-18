@@ -25,6 +25,7 @@ import {
   toggleCamera,
   toggleMic,
 } from "./todusCallEngine";
+import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale } from "./TodusUi";
 import { peerLabel } from "./todusFormat";
 import { useCallState } from "./useTodusCalls";
@@ -110,7 +111,7 @@ export default function TodusCallScreen({ contacts = [] }) {
         ) : (
           <>
             <LinearGradient colors={["#042f2e", "#0f766e", "#0b1220"]} end={{ x: 0.8, y: 1 }} start={{ x: 0.2, y: 0 }} style={StyleSheet.absoluteFill} />
-            {contact?.picUrl ? null : <BlurView intensity={30} style={StyleSheet.absoluteFill} tint="dark" />}
+            {avatarUri(contact) ? null : <BlurView intensity={30} style={StyleSheet.absoluteFill} tint="dark" />}
           </>
         )}
         <LinearGradient colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.65)"]} locations={[0, 0.3, 0.65, 1]} pointerEvents="none" style={StyleSheet.absoluteFill} />
@@ -119,7 +120,7 @@ export default function TodusCallScreen({ contacts = [] }) {
           {!showRemoteVideo ? (
             <Animated.View entering={ZoomIn.duration(280)} style={styles.avatarBox}>
               {call.phase === "incoming" || call.phase === "outgoing" ? <RingWaves size={132} /> : null}
-              <PersonAvatar jid={call.peerJid || ""} label={name} size={132} uri={contact?.picUrl || undefined} />
+              <PersonAvatar jid={call.peerJid || ""} label={name} size={132} uri={avatarUri(contact)} />
             </Animated.View>
           ) : null}
           <Animated.Text entering={FadeIn.delay(120)} numberOfLines={1} style={styles.name}>{name}</Animated.Text>

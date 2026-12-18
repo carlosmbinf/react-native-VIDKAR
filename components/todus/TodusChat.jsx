@@ -15,6 +15,7 @@ import Animated, {
 import AppHeader from "../Header/AppHeader";
 import GroupInfoSheet from "./GroupInfoSheet";
 import { startCall } from "./todusCallEngine";
+import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale, TODUS_GRADIENT, TypingBubble, tap } from "./TodusUi";
 import { avatarColor, fmtDayLabel, fmtLastSeen, fmtTime, isOnline, peerLabel, presenceLabel, sameDay } from "./todusFormat";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
@@ -86,6 +87,9 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
   React.useEffect(() => {
     callTodus("todus.chat.markRead", peerJid).catch(() => {});
     callTodus("todus.chat.history", peerJid).catch(() => {});
+    // Grupo sin miembros cargados: se piden para mostrar nombres y fotos de quien escribe.
+    if (group && !room?.members?.length) callTodus("todus.groups.reload", peerJid).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peerJid]);
 
   React.useEffect(() => {
@@ -95,10 +99,18 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
   const online = !group && isOnline(contact?.presence);
   const lastSeen = useLastSeen(peerJid, !group && !online);
   const title = group ? room?.name || "Grupo" : peerLabel(contact?.name, peerJid);
+  // En grupos: nombre y foto de quien escribe (agenda > alias de toDus > numero).
+  const memberByJid = new Map((room?.members || []).map((m) => [m.jid, m]));
+  const contactOf = (jid) => contacts?.find((c) => c.jid === jid);
+  const senderName = (jid) => peerLabel(contactOf(jid)?.name || memberByJid.get(jid)?.alias, jid);
+  const senderAvatar = (jid) => {
+    const c = contactOf(jid);
+    return avatarUri(c?.avatarKey ? c : memberByJid.get(jid));
+  };
 
   let status = "";
   if (typingFrom) {
-    status = group ? `${peerLabel(undefined, typingFrom).split(" ")[0]} está escribiendo…` : "escribiendo…";
+    status = group ? `${senderName(typingFrom).split(" ")[0]} está escribiendo…` : "escribiendo…";
   } else if (group) {
     status = room?.memberCount ? `${room.memberCount} miembros` : "";
   } else if (online) {
@@ -148,7 +160,7 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
         >
           {group && !mine ? (
             <View style={styles.groupAvatarSlot}>
-              {lastOfRun ? <PersonAvatar jid={item.senderJid} label={peerLabel(undefined, item.senderJid)} size={28} /> : null}
+              {lastOfRun ? <PersonAvatar jid={item.senderJid} label={senderName(item.senderJid)} size={28} uri={senderAvatar(item.senderJid)} /> : null}
             </View>
           ) : null}
           {mine ? (
@@ -167,7 +179,7 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
           ) : (
             <View style={[styles.bubble, { backgroundColor: theme.colors.surfaceVariant }, lastOfRun && styles.tailTheirs]}>
               {showName ? (
-                <Text style={{ color: avatarColor(item.senderJid), fontSize: 12, fontWeight: "800" }}>{peerLabel(undefined, item.senderJid)}</Text>
+                <Text style={{ color: avatarColor(item.senderJid), fontSize: 12, fontWeight: "800" }}>{senderName(item.senderJid)}</Text>
               ) : null}
               <Text style={{ color: theme.colors.onSurface }}>{item.body}</Text>
               <Text style={[styles.timeTheirs, { color: theme.colors.outline }]}>{fmtTime(item.timestamp)}</Text>
@@ -196,7 +208,7 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
           <View style={styles.headerLeft}>
             <IconButton icon="arrow-left" iconColor="#fff" onPress={onBack} />
             <PressableScale onPress={group ? () => setInfoOpen(true) : onOpenProfile} scaleTo={0.9}>
-              <PersonAvatar group={group} jid={peerJid} label={title} online={online} size={36} uri={contact?.picUrl || undefined} />
+              <PersonAvatar group={group} jid={peerJid} label={title} online={online} size={36} uri={avatarUri(group ? room : contact)} />
             </PressableScale>
           </View>
         }
@@ -217,7 +229,7 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
             </Animated.View>
           }
           ListFooterComponent={messages.length >= limit ? <Button compact onPress={() => setLimit((l) => l + PAGE)}>Cargar anteriores</Button> : null}
-          ListHeaderComponent={typingFrom ? <TypingBubble name={group ? peerLabel(undefined, typingFrom).split(" ")[0] : undefined} /> : null}
+          ListHeaderComponent={typingFrom ? <TypingBubble name={group ? senderName(typingFrom).split(" ")[0] : undefined} /> : null}
           renderItem={renderMessage}
         />
         {error ? <Text style={styles.error}>{error}</Text> : null}

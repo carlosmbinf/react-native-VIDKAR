@@ -91,9 +91,19 @@ export function PulseDot({ size = 12, color = "#22c55e", ringColor = "#fff", pul
 
 // ---- avatar con anillo y presencia -------------------------------------------
 export function PersonAvatar({ jid, label, size = 48, online, group, ring, uri }) {
-  const body = uri ? (
-    <Avatar.Image size={size} source={{ uri }} />
-  ) : group ? (
+  // Debajo siempre las iniciales (o el icono de grupo); la foto aparece encima con un
+  // fundido al cargar y, si falla, se descarta sin parpadeos.
+  const [failed, setFailed] = React.useState(false);
+  const shown = useSharedValue(0);
+  React.useEffect(() => {
+    setFailed(false);
+    shown.value = 0;
+  }, [uri, shown]);
+  const photoStyle = useAnimatedStyle(() => ({
+    opacity: shown.value,
+    transform: [{ scale: interpolate(shown.value, [0, 1], [1.08, 1]) }],
+  }));
+  const fallback = group ? (
     <Avatar.Icon icon="account-group" size={size} style={{ backgroundColor: avatarColor(jid) }} />
   ) : (
     <Avatar.Text
@@ -103,6 +113,23 @@ export function PersonAvatar({ jid, label, size = 48, online, group, ring, uri }
       style={{ backgroundColor: avatarColor(jid) }}
     />
   );
+  const body =
+    uri && !failed ? (
+      <View style={{ borderRadius: size / 2, height: size, overflow: "hidden", width: size }}>
+        {fallback}
+        <Animated.Image
+          accessibilityIgnoresInvertColors
+          onError={() => setFailed(true)}
+          onLoad={() => {
+            shown.value = withTiming(1, { duration: 320, easing: Easing.out(Easing.cubic) });
+          }}
+          source={{ uri }}
+          style={[StyleSheet.absoluteFill, { borderRadius: size / 2 }, photoStyle]}
+        />
+      </View>
+    ) : (
+      fallback
+    );
   return (
     <View>
       {ring ? (

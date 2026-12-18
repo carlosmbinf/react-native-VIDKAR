@@ -5,6 +5,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { ActivityIndicator, Button, Searchbar, Text, TextInput, useTheme } from "react-native-paper";
 import Animated, { ZoomIn } from "react-native-reanimated";
 
+import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale } from "./TodusUi";
 import { peerLabel } from "./todusFormat";
 import DrawerBottom from "../drawer/DrawerBottom";
@@ -122,14 +123,14 @@ export function NewChatSheet({ contacts = [], onClose, onStart, visible }) {
   // Roster + descubiertos en la agenda, sin duplicados, ordenados por nombre.
   const list = React.useMemo(() => {
     const map = new Map();
-    for (const c of contacts) map.set(c.jid, { jid: c.jid, name: c.alias || c.name, picUrl: c.picUrl, sub: c.description || "En tus contactos de Todus" });
+    for (const c of contacts) map.set(c.jid, { jid: c.jid, name: c.alias || c.name, avatarKey: c.avatarKey, sub: c.description || "En tus contactos de Todus" });
     for (const p of people) {
       const n = p.jid.split("@")[0];
       const prev = map.get(p.jid);
       map.set(p.jid, {
         jid: p.jid,
         name: phoneNames[n] || prev?.name || p.name,
-        picUrl: p.picUrl || prev?.picUrl,
+        avatarKey: p.avatarKey || prev?.avatarKey,
         sub: p.description || (prev ? prev.sub : "En tu agenda"),
         fromPhone: !prev,
       });
@@ -184,7 +185,7 @@ export function NewChatSheet({ contacts = [], onClose, onStart, visible }) {
         renderItem={({ index, item }) => (
           <Animated.View entering={ZoomIn.delay(Math.min(index, 8) * 40).duration(260)}>
             <PressableScale onPress={() => open(item.jid)} scaleTo={0.98} style={styles.personRow}>
-              <PersonAvatar jid={item.jid} label={item.name} size={44} uri={item.picUrl || undefined} />
+              <PersonAvatar jid={item.jid} label={item.name} size={44} uri={avatarUri(item)} />
               <View style={styles.flex}>
                 <Text numberOfLines={1} variant="titleSmall">{item.name}</Text>
                 <Text numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">{item.sub}</Text>
@@ -298,7 +299,7 @@ export function NewGroupSheet({ contacts, onClose, onCreated, visible }) {
           const label = peerLabel(item.name, item.jid);
           return (
             <PressableScale onPress={() => toggle(item.jid)} scaleTo={0.98} style={styles.personRow}>
-              <PersonAvatar jid={item.jid} label={label} size={42} uri={item.picUrl || undefined} />
+              <PersonAvatar jid={item.jid} label={label} size={42} uri={avatarUri(item)} />
               <Text numberOfLines={1} style={styles.flex} variant="titleSmall">{label}</Text>
               <View style={[styles.check, on && styles.checkOn]}>
                 {on ? <MaterialCommunityIcons color="#fff" name="check" size={16} /> : null}

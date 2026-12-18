@@ -14,6 +14,7 @@ import {
   Button,
   IconButton,
   Searchbar,
+  Snackbar,
   Surface,
   Text,
   TextInput,
@@ -22,6 +23,7 @@ import {
 import Animated, {
   FadeIn,
   LinearTransition,
+  SlideOutLeft,
   ZoomIn,
 } from "react-native-reanimated";
 
@@ -29,6 +31,8 @@ import AppHeader, { MENU_PRINCIPAL_HEADER_COLOR } from "../Header/AppHeader";
 import TodusChat from "./TodusChat";
 import TodusCallScreen from "./TodusCallScreen";
 import TodusProfile from "./TodusProfile";
+import SwipeToDelete from "./SwipeToDelete";
+import { avatarUri } from "./todusAvatar";
 import { useTodusCallSignals } from "./useTodusCalls";
 import { NewChatSheet, NewGroupSheet, useConfirmSheet } from "./TodusSheets";
 import {
@@ -51,6 +55,7 @@ import { useTodusLists } from "./useTodusData";
 
 const TODUS_HEADER_COLOR = MENU_PRINCIPAL_HEADER_COLOR; // mismo cristal que el menú principal
 const isGroupJid = (jid) => /@muclight\./.test(jid || "");
+const UNDO_MS = 4500; // tiempo para deshacer el borrado de un chat
 
 // ---- vinculacion ------------------------------------------------------------
 
@@ -181,7 +186,7 @@ function OnlineStrip({ contacts, onOpen }) {
         {contacts.map((c, i) => (
           <Animated.View entering={ZoomIn.delay(i * 60).duration(260)} key={c.jid}>
             <PressableScale onPress={() => onOpen(c.jid)} style={styles.stripItem}>
-              <PersonAvatar jid={c.jid} label={peerLabel(c.name, c.jid)} online ring size={52} />
+              <PersonAvatar jid={c.jid} label={peerLabel(c.name, c.jid)} online ring size={52} uri={avatarUri(c)} />
               <Text numberOfLines={1} style={styles.stripName} variant="labelSmall">
                 {peerLabel(c.name, c.jid).split(" ")[0]}
               </Text>
@@ -225,6 +230,63 @@ function TodusScreenBody() {
   const [syncing, setSyncing] = React.useState(false);
   const [sheet, setSheet] = React.useState(null); // 'chat' | 'group'
 
+  // ---- borrar chats deslizando (con deshacer) ---------------------------------
+  // El chat se oculta al instante y se borra en el servidor tras unos segundos,
+  // salvo que el usuario pulse "Deshacer".
+  const openRowRef = React.useRef(null);
+  const [hiddenChats, setHiddenChats] = React.useState(() => new Set());
+  const [pendingDelete, setPendingDelete] = React.useState(null); // { jid, label }
+  const [deleteError, setDeleteError] = React.useState("");
+  const deleteTimer = React.useRef(null);
+  const pendingRef = React.useRef(null);
+
+  const unhideChat = React.useCallback((jid) => {
+    setHiddenChats((prev) => {
+      const next = new Set(prev);
+      next.delete(jid);
+      return next;
+    });
+  }, []);
+
+  const flushPending = React.useCallback(async () => {
+    clearTimeout(deleteTimer.current);
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    setPendingDelete(null);
+    if (!pending) return;
+    try {
+      await callTodus("todus.chat.delete", pending.jid);
+    } catch (e) {
+      setDeleteError(todusErrorMessage(e));
+    } finally {
+      // El servidor ya no lo publica (o, si fallo, vuelve a aparecer).
+      unhideChat(pending.jid);
+    }
+  }, [unhideChat]);
+
+  const requestDelete = React.useCallback((jid, label) => {
+    if (pendingRef.current) flushPending();
+    openRowRef.current = null;
+    setHiddenChats((prev) => new Set(prev).add(jid));
+    pendingRef.current = { jid, label };
+    setPendingDelete(pendingRef.current);
+    deleteTimer.current = setTimeout(flushPending, UNDO_MS);
+  }, [flushPending]);
+
+  const undoDelete = () => {
+    clearTimeout(deleteTimer.current);
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    setPendingDelete(null);
+    if (pending) unhideChat(pending.jid);
+  };
+
+  // Al salir de la pantalla, lo pendiente se confirma.
+  React.useEffect(() => () => {
+    clearTimeout(deleteTimer.current);
+    if (pendingRef.current) callTodus("todus.chat.delete", pendingRef.current.jid).catch(() => {});
+  }, []);
+
   // Atras de Android: del chat a la lista antes de salir de la pantalla.
   React.useEffect(() => {
     if (!selected && !profileJid) return undefined;
@@ -253,7 +315,7 @@ function TodusScreenBody() {
         conv: c,
       };
     })
-    .filter((i) => matches(i.label, i.jid));
+    .filter((i) => !hiddenChats.has(i.jid) && matches(i.label, i.jid));
 
   const contactItems = React.useMemo(() => {
     const list = data.contacts
@@ -402,40 +464,53 @@ function TodusScreenBody() {
       secondary = `${item.roomDoc.memberCount} miembros`;
     }
     const hasUnread = tab === "chats" && item.conv.unread > 0;
-    return (
-      <Animated.View entering={ZoomIn.delay(Math.min(index, 8) * 45).duration(260)} layout={LinearTransition.duration(220)}>
-        <PressableScale onPress={() => setSelected(item.jid)} scaleTo={0.98} style={styles.rowInner}>
-          <PersonAvatar group={item.room} jid={item.jid} label={item.label} online={online} size={50} uri={contact?.picUrl || undefined} />
-          <View style={styles.rowText}>
-            <Text numberOfLines={1} style={hasUnread ? styles.rowTitleUnread : undefined} variant="titleSmall">
-              {item.label}
+    const row = (
+      <PressableScale onPress={() => setSelected(item.jid)} scaleTo={0.98} style={styles.rowInner}>
+        <PersonAvatar group={item.room} jid={item.jid} label={item.label} online={online} size={50} uri={avatarUri(item.room ? item.roomDoc || roomByJid.get(item.jid) : contact)} />
+        <View style={styles.rowText}>
+          <Text numberOfLines={1} style={hasUnread ? styles.rowTitleUnread : undefined} variant="titleSmall">
+            {item.label}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={{ color: hasUnread ? theme.colors.onSurface : theme.colors.onSurfaceVariant, fontWeight: hasUnread ? "600" : "400" }}
+            variant="bodySmall"
+          >
+            {secondary}
+          </Text>
+        </View>
+        {tab === "contacts" ? (
+          <PressableScale onPress={() => setProfileJid(item.jid)} scaleTo={0.85} style={styles.profileBtn}>
+            <MaterialCommunityIcons color="#0d9488" name="account-circle-outline" size={26} />
+          </PressableScale>
+        ) : null}
+        {tab === "chats" ? (
+          <View style={styles.rowMeta}>
+            <Text style={{ color: hasUnread ? "#0d9488" : theme.colors.outline, fontWeight: hasUnread ? "700" : "400" }} variant="labelSmall">
+              {fmtListTime(item.conv.lastAt)}
             </Text>
-            <Text
-              numberOfLines={1}
-              style={{ color: hasUnread ? theme.colors.onSurface : theme.colors.onSurfaceVariant, fontWeight: hasUnread ? "600" : "400" }}
-              variant="bodySmall"
-            >
-              {secondary}
-            </Text>
+            {hasUnread ? (
+              <Animated.View entering={ZoomIn.duration(260)} key={`u-${item.conv.unread}`} style={styles.unread}>
+                <Text style={styles.unreadText}>{item.conv.unread}</Text>
+              </Animated.View>
+            ) : null}
           </View>
-          {tab === "contacts" ? (
-            <PressableScale onPress={() => setProfileJid(item.jid)} scaleTo={0.85} style={styles.profileBtn}>
-              <MaterialCommunityIcons color="#0d9488" name="account-circle-outline" size={26} />
-            </PressableScale>
-          ) : null}
-          {tab === "chats" ? (
-            <View style={styles.rowMeta}>
-              <Text style={{ color: hasUnread ? "#0d9488" : theme.colors.outline, fontWeight: hasUnread ? "700" : "400" }} variant="labelSmall">
-                {fmtListTime(item.conv.lastAt)}
-              </Text>
-              {hasUnread ? (
-                <Animated.View entering={ZoomIn.duration(260)} key={`u-${item.conv.unread}`} style={styles.unread}>
-                  <Text style={styles.unreadText}>{item.conv.unread}</Text>
-                </Animated.View>
-              ) : null}
-            </View>
-          ) : null}
-        </PressableScale>
+        ) : null}
+      </PressableScale>
+    );
+    return (
+      <Animated.View
+        entering={ZoomIn.delay(Math.min(index, 8) * 45).duration(260)}
+        exiting={tab === "chats" ? SlideOutLeft.duration(260) : undefined}
+        layout={LinearTransition.duration(220)}
+      >
+        {tab === "chats" ? (
+          <SwipeToDelete onDelete={() => requestDelete(item.jid, item.label)} openRowRef={openRowRef}>
+            {row}
+          </SwipeToDelete>
+        ) : (
+          row
+        )}
       </Animated.View>
     );
   };
@@ -484,7 +559,7 @@ function TodusScreenBody() {
             <View>
               <Hero
                 stats={[
-                  { label: "Chats", value: data.conversations.length },
+                  { label: "Chats", value: data.conversations.filter((c) => !hiddenChats.has(c.peerJid)).length },
                   { label: "En línea", value: onlineContacts.length },
                   { label: "Grupos", value: data.rooms.length },
                 ]}
@@ -504,6 +579,18 @@ function TodusScreenBody() {
       />
       <NewChatSheet contacts={data.contacts} onClose={() => setSheet(null)} onStart={setSelected} visible={sheet === "chat"} />
       <NewGroupSheet contacts={data.contacts} onClose={() => setSheet(null)} onCreated={setSelected} visible={sheet === "group"} />
+      <Snackbar
+        action={{ label: "Deshacer", onPress: undoDelete, textColor: "#5eead4" }}
+        duration={UNDO_MS}
+        onDismiss={() => {}}
+        style={styles.snack}
+        visible={!!pendingDelete}
+      >
+        {pendingDelete ? `Chat con ${pendingDelete.label} eliminado` : ""}
+      </Snackbar>
+      <Snackbar duration={3500} onDismiss={() => setDeleteError("")} visible={!!deleteError}>
+        {deleteError}
+      </Snackbar>
       {confirmNode}
     </View>
   );
@@ -567,5 +654,6 @@ const styles = StyleSheet.create({
   stripName: { maxWidth: 64 },
   stripTitle: { fontSize: 11, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 18 },
   unread: { alignItems: "center", backgroundColor: "#0d9488", borderRadius: 11, height: 22, justifyContent: "center", minWidth: 22, paddingHorizontal: 6 },
+  snack: { borderRadius: 14, marginBottom: 90 },
   unreadText: { color: "#fff", fontSize: 11, fontWeight: "800" },
 });
