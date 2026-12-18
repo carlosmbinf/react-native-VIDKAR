@@ -131,7 +131,7 @@ function LinkAccount() {
 
 // ---- cabecera de resumen -------------------------------------------------------
 
-function Hero({ status, stats }) {
+function Hero({ status, stats, onChangeNumber }) {
   const connected = status?.online;
   const [busy, setBusy] = React.useState(false);
   const reconnect = async () => {
@@ -154,6 +154,12 @@ function Hero({ status, stats }) {
               {connected ? "Conectado" : status?.connecting ? "Conectando…" : "Desconectado"}
             </Text>
           </View>
+          {onChangeNumber ? (
+            <PressableScale accessibilityLabel="Cambiar número de toDus" onPress={onChangeNumber} scaleTo={0.94} style={styles.heroChange}>
+              <MaterialCommunityIcons color="#fff" name="phone-sync-outline" size={14} />
+              <Text style={styles.heroChangeText}>Cambiar número</Text>
+            </PressableScale>
+          ) : null}
         </View>
         <Text style={styles.heroPhone}>{status?.phone ? `+${status.phone}` : "toDus"}</Text>
         {!connected && !status?.connecting && status?.linked ? (
@@ -397,10 +403,9 @@ function TodusScreenBody() {
   const [confirm, confirmNode] = useConfirmSheet();
   const unlink = () =>
     confirm({
-      confirmLabel: "Desvincular",
       destructive: true,
       icon: "link-off",
-      message: "Se borrarán tus credenciales y los mensajes guardados en VIDKAR.",
+      message: `Se desvinculará ${data.status?.phone ? `+${data.status.phone}` : "este número"} y volverás al inicio de sesión para vincular otro. Se borrarán las credenciales y los mensajes guardados en VIDKAR (en toDus no se borra nada).`,
       onConfirm: async () => {
         try {
           await callTodus("todus.account.unlink");
@@ -409,7 +414,8 @@ function TodusScreenBody() {
           confirm({ title: "Todus", message: todusErrorMessage(e), confirmLabel: "Entendido", hideCancel: true });
         }
       },
-      title: "Desvincular número",
+      title: "Cambiar número",
+      confirmLabel: "Cambiar número",
     });
 
   const header = (props) => <AppHeader backgroundColor={TODUS_HEADER_COLOR} backHref="/(normal)/Main" showBackButton {...props} />;
@@ -581,7 +587,7 @@ function TodusScreenBody() {
         actions: (
           <View style={styles.headerActions}>
             <IconButton accessibilityLabel="Mi perfil" icon="account-circle-outline" iconColor="#fff" onPress={() => setSheet("me")} />
-            <IconButton accessibilityLabel="Desvincular" icon="link-off" iconColor="#fff" onPress={unlink} />
+            <IconButton accessibilityLabel="Cambiar número" icon="phone-sync-outline" iconColor="#fff" onPress={unlink} />
           </View>
         ),
       })}
@@ -635,6 +641,7 @@ function TodusScreenBody() {
                   { label: "En línea", value: onlineContacts.length },
                   { label: "Grupos", value: data.rooms.length },
                 ]}
+                onChangeNumber={unlink}
                 status={data.status}
               />
               <OnlineStrip contacts={onlineContacts} onOpen={setSelected} />
@@ -708,6 +715,8 @@ function FilterChip({ active, icon, label, onPress }) {
 const styles = StyleSheet.create({
   heroError: { color: "#fff", flex: 1, fontSize: 12, opacity: 0.9 },
   heroErrorRow: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.22)", borderRadius: 12, flexDirection: "row", gap: 10, marginTop: 6, paddingHorizontal: 10, paddingVertical: 6 },
+  heroChange: { alignItems: "center", backgroundColor: "rgba(255,255,255,0.22)", borderColor: "rgba(255,255,255,0.5)", borderRadius: 14, borderWidth: 1, flexDirection: "row", gap: 5, paddingHorizontal: 10, paddingVertical: 5 },
+  heroChangeText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   heroRetry: { backgroundColor: "#fff", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
   heroRetryText: { color: "#0f766e", fontSize: 12, fontWeight: "800" },
   center: { alignItems: "center", justifyContent: "center", padding: 24 },
