@@ -87,7 +87,8 @@ function LinkAccount() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-      <Animated.View entering={ZoomIn.duration(260)}>
+      <ScrollView keyboardShouldPersistTaps="handled">
+        <Animated.View entering={ZoomIn.duration(260)}>
         <Surface elevation={2} style={styles.linkCard}>
           <LinearGradient colors={TODUS_GRADIENT} style={styles.linkBadge}>
             <Text style={styles.linkBadgeText}>T</Text>
@@ -113,18 +114,26 @@ function LinkAccount() {
             </>
           ) : (
             <>
-              <TextInput autoFocus keyboardType="number-pad" label={`Código enviado a +${digits}`} maxLength={8} mode="outlined" onChangeText={setCode} value={code} />
+              {/* Arriba del campo: con el teclado abierto en Android el boton de abajo quedaba tapado. */}
+              <View style={styles.codeFor}>
+                <View style={styles.flex}>
+                  <Text style={{ color: theme.colors.onSurfaceVariant }} variant="labelMedium">Código enviado a</Text>
+                  <Text variant="titleMedium">+{digits}</Text>
+                </View>
+                <Button compact icon="pencil-outline" mode="outlined" onPress={() => { setStep("phone"); setCode(""); setError(""); }}>
+                  Cambiar número
+                </Button>
+              </View>
+              <TextInput autoFocus keyboardType="number-pad" label="Código de verificación" maxLength={8} mode="outlined" onChangeText={setCode} value={code} />
               <Button disabled={busy || code.trim().length < 4} loading={busy} mode="contained" onPress={() => run("todus.account.register", digits, code.trim())}>
                 Vincular
-              </Button>
-              <Button disabled={busy} onPress={() => { setStep("phone"); setCode(""); setError(""); }}>
-                Cambiar número
               </Button>
             </>
           )}
           {error ? <Text style={styles.error}>{error}</Text> : null}
         </Surface>
-      </Animated.View>
+        </Animated.View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -739,6 +748,7 @@ const styles = StyleSheet.create({
   heroTop: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   linkBadge: { alignItems: "center", borderRadius: 20, height: 56, justifyContent: "center", width: 56 },
   linkBadgeText: { color: "#fff", fontSize: 28, fontWeight: "800" },
+  codeFor: { alignItems: "center", flexDirection: "row", gap: 10 },
   linkCard: { borderRadius: 24, gap: 12, margin: 16, padding: 22 },
   listContent: { paddingBottom: 120 },
   muted: { opacity: 0.7, textAlign: "center" },
