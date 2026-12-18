@@ -28,7 +28,36 @@ export const tap = () => {
 };
 
 // ---- pulsacion con escala + feedback haptico --------------------------------
+// Props de tamaño/posicion: van al Pressable (zona tactil). Antes iban a la vista animada
+// interior y un `flex: 1` la dejaba con alto 0 (padre de alto automatico): solo se veia el
+// relleno y no el texto. `flex: n` se traduce a crecer desde el tamaño del contenido, que
+// funciona igual en filas y en columnas de alto automatico.
+const OUTER_KEYS = [
+  "flexGrow", "flexShrink", "flexBasis", "alignSelf", "width", "minWidth", "maxWidth", "height", "minHeight", "maxHeight",
+  "margin", "marginHorizontal", "marginVertical", "marginTop", "marginBottom", "marginLeft", "marginRight",
+  "position", "top", "bottom", "left", "right", "zIndex",
+];
+
+function splitStyle(style) {
+  const flat = StyleSheet.flatten(style) || {};
+  const outer = {};
+  const inner = {};
+  Object.keys(flat).forEach((k) => {
+    if (k === "flex") return;
+    if (OUTER_KEYS.includes(k)) outer[k] = flat[k];
+    else inner[k] = flat[k];
+  });
+  if (typeof flat.flex === "number" && flat.flex > 0) {
+    if (outer.flexGrow === undefined) outer.flexGrow = flat.flex;
+    if (outer.flexShrink === undefined) outer.flexShrink = 1;
+  }
+  // La vista animada llena la zona tactil cuando esta tiene tamaño propio.
+  if (["flexGrow", "width", "height"].some((k) => outer[k] !== undefined)) inner.flexGrow = 1;
+  return [outer, inner];
+}
+
 export function PressableScale({ accessibilityLabel, children, disabled, onPress, onLongPress, style, scaleTo = 0.97, haptic = true }) {
+  const [outerStyle, innerStyle] = React.useMemo(() => splitStyle(style), [style]);
   const scale = useSharedValue(1);
   const reduce = useReducedMotion();
   const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -48,8 +77,9 @@ export function PressableScale({ accessibilityLabel, children, disabled, onPress
       onPressOut={() => {
         if (!reduce) scale.value = withTiming(1, { duration: 120 });
       }}
+      style={outerStyle}
     >
-      <Animated.View style={[animated, style]}>{children}</Animated.View>
+      <Animated.View style={[animated, innerStyle]}>{children}</Animated.View>
     </Pressable>
   );
 }

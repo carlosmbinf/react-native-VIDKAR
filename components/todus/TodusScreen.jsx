@@ -628,7 +628,7 @@ function TodusScreenBody() {
         }}
         visible={sheet === "join"}
       />
-      <MyProfileSheet onClose={() => setSheet(null)} status={data.status} visible={sheet === "me"} />
+      <MyProfileSheet contacts={data.contacts} onClose={() => setSheet(null)} status={data.status} visible={sheet === "me"} />
       <Snackbar duration={3500} onDismiss={() => setNotice("")} style={styles.snack} visible={!!notice}>
         {notice}
       </Snackbar>

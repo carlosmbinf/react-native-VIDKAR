@@ -29,7 +29,7 @@ function ActionRow({ icon, label, onPress, color, disabled }) {
 }
 
 /** Pulsacion larga sobre un mensaje: reacciones y acciones. */
-export function MessageActionsSheet({ message, mine, onClose, onReply, onForward, onEdit, onDelete, onReact }) {
+export function MessageActionsSheet({ message, mine, onClose, onReply, onForward, onEdit, onDelete, onReact, onPin, pinned }) {
   const visible = !!message;
   const my = message?.reactions?.find((r) => r.mine)?.emoji;
   const canEdit = mine && !message?.deleted && (!message?.kind || message.kind === "text") && Date.now() - new Date(message?.timestamp || 0).getTime() < 24 * 3600 * 1000;
@@ -62,6 +62,9 @@ export function MessageActionsSheet({ message, mine, onClose, onReply, onForward
       ) : null}
       {message && !message.deleted ? <ActionRow icon="reply-outline" label="Responder" onPress={run(() => onReply(message))} /> : null}
       {message && !message.deleted ? <ActionRow icon="share-outline" label="Reenviar" onPress={run(() => onForward(message))} /> : null}
+      {onPin && message && !message.deleted ? (
+        <ActionRow icon={pinned ? "pin-off-outline" : "pin-outline"} label={pinned ? "Desfijar mensaje" : "Fijar mensaje"} onPress={run(() => onPin(message, !pinned))} />
+      ) : null}
       {copyable ? <ActionRow icon="content-copy" label="Copiar texto" onPress={run(() => Clipboard.setStringAsync(message.body))} /> : null}
       {canEdit ? <ActionRow icon="pencil-outline" label="Editar" onPress={run(() => onEdit(message))} /> : null}
       {mine && !message?.deleted ? <ActionRow color="#dc2626" icon="delete-sweep-outline" label="Eliminar para todos" onPress={run(() => onDelete(message, true))} /> : null}
@@ -186,18 +189,58 @@ export function ForwardSheet({ message, onClose, conversations, contacts, rooms,
 /** Stickers del catalogo de toDus (packs del servidor, archivos 1..count). */
 export function StickerSheet({ visible, onClose, onSend }) {
   const theme = useTheme();
-  const [packs, setPacks] = React.useState(null);
+  const [catalog, setCatalog] = React.useState(null);
+  const [query, setQuery] = React.useState("");
+  const [found, setFound] = React.useState(null); // resultados de la busqueda por titulo
+  const [searching, setSearching] = React.useState(false);
   const [active, setActive] = React.useState(0);
   const [error, setError] = React.useState("");
   React.useEffect(() => {
-    if (!visible || packs) return;
+    if (!visible || catalog) return;
     callTodus("todus.stickers.packs", "", 0)
-      .then((p) => setPacks(p || []))
+      .then((p) => setCatalog(p || []))
       .catch((e) => setError(todusErrorMessage(e)));
-  }, [visible, packs]);
+  }, [visible, catalog]);
+  // Busqueda por titulo (StickerService.packs con ?title=), con espera de 450 ms al escribir.
+  React.useEffect(() => {
+    const q = query.trim();
+    setActive(0);
+    if (!q) {
+      setFound(null);
+      setSearching(false);
+      return undefined;
+    }
+    setSearching(true);
+    let cancelled = false;
+    const t = setTimeout(() => {
+      callTodus("todus.stickers.packs", q, 0)
+        .then((p) => {
+          if (!cancelled) setFound(p || []);
+        })
+        .catch((e) => {
+          if (!cancelled) setError(todusErrorMessage(e));
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [query]);
+  const packs = query.trim() ? found : catalog;
   const pack = packs?.[active];
   return (
     <SheetFrame onClose={onClose} subtitle={error || undefined} title="Stickers" visible={visible}>
+      <Searchbar
+        elevation={0}
+        loading={searching}
+        onChangeText={setQuery}
+        placeholder="Buscar stickers"
+        style={[styles.search, { backgroundColor: theme.colors.surfaceVariant }]}
+        value={query}
+      />
       {!packs && !error ? <ActivityIndicator style={{ margin: 30 }} /> : null}
       {packs?.length ? (
         <>
@@ -233,7 +276,7 @@ export function StickerSheet({ visible, onClose, onSend }) {
           />
         </>
       ) : packs && !packs.length ? (
-        <Text style={{ color: theme.colors.onSurfaceVariant, padding: 20, textAlign: "center" }}>No hay stickers disponibles.</Text>
+        <Text style={{ color: theme.colors.onSurfaceVariant, padding: 20, textAlign: "center" }}>{query.trim() ? "No hay stickers con ese nombre." : "No hay stickers disponibles."}</Text>
       ) : null}
     </SheetFrame>
   );

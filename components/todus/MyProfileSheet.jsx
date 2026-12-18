@@ -53,10 +53,10 @@ function Segmented({ value, onChange, disabled }) {
 }
 
 /** Mi perfil de toDus: alias, descripcion, foto, nombre de usuario (todus_id) y privacidad. */
-export default function MyProfileSheet({ visible, onClose, status }) {
+export default function MyProfileSheet({ contacts, visible, onClose, status }) {
   const theme = useTheme();
   const me = status?.me || {};
-  const [mode, setMode] = React.useState("view"); // view | edit | id | privacy
+  const [mode, setMode] = React.useState("view"); // view | edit | id | privacy | exceptions
   const [alias, setAlias] = React.useState("");
   const [desc, setDesc] = React.useState("");
   const [todusId, setTodusId] = React.useState("");
@@ -64,6 +64,8 @@ export default function MyProfileSheet({ visible, onClose, status }) {
   const [photoBusy, setPhotoBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [privacy, setPrivacy] = React.useState(null);
+  const [picked, setPicked] = React.useState([]); // excepciones de grupos en edicion
+  const [query, setQuery] = React.useState("");
 
   React.useEffect(() => {
     if (!visible) return;
@@ -123,10 +125,41 @@ export default function MyProfileSheet({ visible, onClose, status }) {
       });
   };
 
+  // "Mis contactos, excepto…" (PrivacyAddUpdateIQ: who_can=contacts + exceptions).
+  // toDus puede devolver numero o JID: se normaliza a JID para compararlo con la agenda.
+  const exceptions = (privacy?.groups?.exceptions || []).map((e) => (String(e).includes("@") ? String(e) : `${e}@im.todus.cu`));
+  const openExceptions = () => {
+    setPicked(exceptions);
+    setQuery("");
+    setMode("exceptions");
+  };
+  const saveExceptions = () =>
+    run(async () => {
+      setPrivacy(await callTodus("todus.privacy.set", { groupsExceptions: picked }));
+      setMode("privacy");
+    });
+  const agenda = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (contacts || [])
+      .filter((c) => c.jid && (!q || `${c.name || ""} ${c.jid}`.toLowerCase().includes(q)))
+      .sort((a, b) => (a.name || a.jid).localeCompare(b.name || b.jid));
+  }, [contacts, query]);
+
   const field = [styles.field, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }];
   const idValid = TODUS_ID_RE.test(todusId.trim()) && !todusId.trim().endsWith("_");
   let footer = null;
-  if (mode === "edit" || mode === "id") {
+  if (mode === "exceptions") {
+    footer = (
+      <View style={styles.row2}>
+        <PressableScale onPress={() => setMode("privacy")} style={[styles.btn, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <Text style={styles.bold}>Cancelar</Text>
+        </PressableScale>
+        <PressableScale disabled={busy} onPress={saveExceptions} style={[styles.btn, styles.btnPrimary, busy && styles.disabled]}>
+          {busy ? <ActivityIndicator color="#fff" /> : <Text style={[styles.bold, { color: "#fff" }]}>{`Guardar (${picked.length})`}</Text>}
+        </PressableScale>
+      </View>
+    );
+  } else if (mode === "edit" || mode === "id") {
     const ok = mode === "edit" ? !!alias.trim() : idValid;
     footer = (
       <View style={styles.row2}>
@@ -146,7 +179,7 @@ export default function MyProfileSheet({ visible, onClose, status }) {
     );
   }
 
-  const titles = { view: "Mi perfil", edit: "Editar perfil", id: "Nombre de usuario", privacy: "Privacidad" };
+  const titles = { view: "Mi perfil", edit: "Editar perfil", id: "Nombre de usuario", privacy: "Privacidad", exceptions: "Excepto…" };
   return (
     <SheetFrame footer={footer ? <>{error ? <Text style={styles.error}>{error}</Text> : null}{footer}</> : undefined} onClose={onClose} subtitle={!footer && error ? error : undefined} title={titles[mode]} visible={visible}>
       {mode === "view" ? (
@@ -199,7 +232,7 @@ export default function MyProfileSheet({ visible, onClose, status }) {
       {mode === "id" ? (
         <View style={styles.form}>
           <Text style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">
-            Otros podrán encontrarte por tu nombre de usuario sin conocer tu número.
+            Aparecerá en tu perfil de toDus junto a tu nombre.
           </Text>
           <View style={[styles.idRow, { backgroundColor: theme.colors.surfaceVariant }]}>
             <Text style={[styles.bold, { color: "#0d9488", fontSize: 16 }]}>@</Text>
@@ -222,9 +255,39 @@ export default function MyProfileSheet({ visible, onClose, status }) {
                     <Text style={styles.bold}>{r.label}</Text>
                   </View>
                   <Segmented onChange={(v) => setPriv(r.key, v)} value={r.key === "groupsWhoCan" ? privacy.groups?.whoCan || "all" : privacy[r.key] || "all"} />
+                  {r.key === "groupsWhoCan" && privacy.groups?.whoCan === "contacts" ? (
+                    <Row icon="account-cancel-outline" label="Mis contactos, excepto…" onPress={openExceptions} value={exceptions.length ? `${exceptions.length}` : "Nadie"} />
+                  ) : null}
                 </Animated.View>
               ))
             : null}
+        </View>
+      ) : null}
+      {mode === "exceptions" ? (
+        <View style={styles.form}>
+          <Text style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">
+            Los contactos marcados no podrán añadirte a grupos.
+          </Text>
+          <RNTextInput onChangeText={setQuery} placeholder="Buscar contacto" placeholderTextColor={theme.colors.outline} style={field} value={query} />
+          {agenda.length ? (
+            agenda.slice(0, 300).map((c) => {
+              const on = picked.includes(c.jid);
+              return (
+                <PressableScale
+                  key={c.jid}
+                  onPress={() => setPicked((p) => (on ? p.filter((j) => j !== c.jid) : [...p, c.jid]))}
+                  scaleTo={0.98}
+                  style={styles.rowItem}
+                >
+                  <PersonAvatar jid={c.jid} label={c.name || c.jid} size={36} uri={avatarUri(c)} />
+                  <Text numberOfLines={1} style={[styles.flex, { color: theme.colors.onSurface, fontWeight: "600" }]}>{c.name || formatPhone(c.jid.split("@")[0])}</Text>
+                  <MaterialCommunityIcons color={on ? "#dc2626" : theme.colors.outline} name={on ? "checkbox-marked-circle" : "checkbox-blank-circle-outline"} size={22} />
+                </PressableScale>
+              );
+            })
+          ) : (
+            <Text style={{ color: theme.colors.onSurfaceVariant, padding: 16, textAlign: "center" }}>No hay contactos.</Text>
+          )}
         </View>
       ) : null}
     </SheetFrame>
@@ -269,7 +332,7 @@ const styles = StyleSheet.create({
   rowItem: { alignItems: "center", flexDirection: "row", gap: 12, paddingVertical: 9 },
   section: { fontSize: 11, fontWeight: "800", letterSpacing: 1 },
   segInner: { alignItems: "center", borderRadius: 12, paddingVertical: 8 },
-  segItem: { flex: 1 },
+  segItem: { flexBasis: 0, flexGrow: 1 },
   segOn: { backgroundColor: "#0d9488" },
   segment: { borderRadius: 14, flexDirection: "row", gap: 4, padding: 4 },
 });

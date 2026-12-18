@@ -1,3 +1,4 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import React from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
 import { Button, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
@@ -126,11 +127,34 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
 
   const jumpTo = (stanzaId) => {
     const index = messages.findIndex((m) => m.stanzaId === stanzaId);
-    if (index < 0) return;
+    if (index < 0) {
+      // Mensaje mas antiguo que la pagina cargada: se cargan mas para poder llegar a el.
+      setLimit((l) => l + PAGE);
+      setError("El mensaje es antiguo: cargando mensajes anteriores, vuelve a tocar para ir a él.");
+      return;
+    }
     listRef.current?.scrollToIndex({ animated: true, index, viewPosition: 0.5 });
     setHighlight(stanzaId);
     setTimeout(() => setHighlight(null), 1400);
   };
+
+  const isAdmin = group && ["owner", "admin"].includes(room?.myAffiliation);
+  const pinnedId = group ? room?.pinnedMsgId || "" : "";
+  const pin = async (msg, on) => {
+    try {
+      await callTodus("todus.groups.pin", peerJid, on ? msg.stanzaId : null);
+    } catch (e) {
+      setError(todusErrorMessage(e));
+    }
+  };
+  const unpin = () =>
+    confirm({
+      confirmLabel: "Desfijar",
+      icon: "pin-off-outline",
+      message: "El mensaje dejará de estar fijado para todos los miembros.",
+      onConfirm: () => pin(null, false),
+      title: "Desfijar mensaje",
+    });
 
   const withPreview = (m) => (m ? { ...m, lastPreview: m.body || PREVIEW[m.kind] || "" } : m);
 
@@ -143,6 +167,25 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
     const lastOfRun = !newer || newer.direction !== item.direction || newer.senderJid !== item.senderJid;
     const fresh = new Date(item.timestamp).getTime() > mountedAt - 1000;
     const showName = group && !mine && item.senderJid && !sameSenderAbove;
+    // Aviso del grupo (nombre, foto, miembros, admins, mensaje fijado): centrado, sin acciones.
+    if (item.kind === "system") {
+      return (
+        <View>
+          {newDay ? (
+            <View style={styles.dayWrap}>
+              <View style={[styles.dayChip, { backgroundColor: theme.dark ? "rgba(148,163,184,0.18)" : "rgba(15,118,110,0.10)" }]}>
+                <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 11, fontWeight: "700" }}>{fmtDayLabel(item.timestamp)}</Text>
+              </View>
+            </View>
+          ) : null}
+          <Animated.View entering={fresh ? FadeIn.duration(220) : undefined} style={styles.noticeWrap}>
+            <View style={[styles.notice, { backgroundColor: theme.dark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.06)" }]}>
+              <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 12, textAlign: "center" }}>{item.body}</Text>
+            </View>
+          </Animated.View>
+        </View>
+      );
+    }
     const msg = item.reactions?.length ? { ...item, reactions: item.reactions.map((r) => ({ ...r, mine: r.jid === myJid })) } : item;
     return (
       <View>
@@ -204,6 +247,18 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
         subtitle={status}
         title={title}
       />
+      {pinnedId ? (
+        <Animated.View entering={FadeIn.duration(200)} style={[styles.pinBar, { backgroundColor: theme.colors.elevation?.level2 || theme.colors.surface, borderBottomColor: theme.colors.outlineVariant }]}>
+          <PressableScale accessibilityLabel="Ir al mensaje fijado" onPress={() => jumpTo(pinnedId)} scaleTo={0.98} style={styles.pinMain}>
+            <MaterialCommunityIcons color="#0d9488" name="pin" size={18} />
+            <View style={styles.flex}>
+              <Text style={{ color: "#0d9488", fontSize: 12, fontWeight: "800" }}>Mensaje fijado</Text>
+              <Text numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>{room?.pinnedMsg || "Toca para verlo"}</Text>
+            </View>
+          </PressableScale>
+          {isAdmin ? <IconButton accessibilityLabel="Desfijar" icon="close" onPress={unpin} size={18} /> : null}
+        </Animated.View>
+      ) : null}
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
         <Animated.FlatList
           contentContainerStyle={styles.listContent}
@@ -257,11 +312,13 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
           setEditing(m);
         }}
         onForward={setForwarding}
+        onPin={isAdmin ? pin : undefined}
         onReact={react}
         onReply={(m) => {
           setEditing(null);
           setReplyTo(m);
         }}
+        pinned={!!actionFor && actionFor.stanzaId === pinnedId}
       />
       <ForwardSheet contacts={contacts} conversations={conversations} fromPeer={peerJid} message={forwarding} onClose={() => setForwarding(null)} rooms={rooms} />
       <MediaViewer item={viewing} onClose={() => setViewing(null)} title={viewing ? nameOf(viewing.direction === "out" ? myJid : viewing.senderJid || peerJid) : ""} />
@@ -285,6 +342,10 @@ const styles = StyleSheet.create({
   headerLeft: { alignItems: "center", flexDirection: "row" },
   listContent: { paddingHorizontal: 12, paddingVertical: 8 },
   mine: { justifyContent: "flex-end" },
+  notice: { borderRadius: 12, maxWidth: "85%", paddingHorizontal: 12, paddingVertical: 6 },
+  noticeWrap: { alignItems: "center", marginVertical: 6 },
+  pinBar: { alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", paddingLeft: 14 },
+  pinMain: { alignItems: "center", flexDirection: "row", flexGrow: 1, flexShrink: 1, gap: 10, paddingVertical: 8 },
   snack: { borderRadius: 14, marginBottom: 80 },
   theirs: { justifyContent: "flex-start" },
 });

@@ -2,7 +2,7 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { TextInput as RNTextInput, StyleSheet, View } from "react-native";
 import { ActivityIndicator, Text, useTheme } from "react-native-paper";
 import Animated, {
   FadeIn,
@@ -15,7 +15,7 @@ import Animated, {
 
 import AppHeader, { useAppHeaderContentInset } from "../Header/AppHeader";
 import { startCall } from "./todusCallEngine";
-import { useConfirmSheet } from "./TodusSheets";
+import { SheetFrame, useConfirmSheet } from "./TodusSheets";
 import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale, PulseDot } from "./TodusUi";
 import { fmtLastSeen, formatPhone, isOnline, peerLabel, presenceLabel } from "./todusFormat";
@@ -79,6 +79,8 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
   const [loading, setLoading] = React.useState(true);
   const [blocking, setBlocking] = React.useState(false);
   const [toast, setToast] = React.useState("");
+  const [nameEdit, setNameEdit] = React.useState(null); // texto del nombre al editar la agenda
+  const [savingName, setSavingName] = React.useState(false);
   const [confirm, confirmNode] = useConfirmSheet();
   const scrollY = useSharedValue(0);
   const headerInset = useAppHeaderContentInset();
@@ -145,6 +147,41 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
       title: "Bloquear contacto",
     });
   };
+
+  // Agenda de toDus (todus:roster:update / delete): el nombre con el que guardas al contacto.
+  const agendaName = seed?.name && seed.name !== number && !/^\+?\d+$/.test(seed.name) ? seed.name : "";
+  const inAgenda = !!seed;
+  const saveName = async () => {
+    const clean = (nameEdit || "").trim();
+    if (!clean) return;
+    setSavingName(true);
+    try {
+      await callTodus("todus.contacts.save", jid, clean);
+      setNameEdit(null);
+      showToast(inAgenda ? "Nombre actualizado" : "Contacto guardado");
+      load();
+    } catch (e) {
+      confirm({ title: "Todus", message: todusErrorMessage(e), confirmLabel: "Entendido", hideCancel: true });
+    } finally {
+      setSavingName(false);
+    }
+  };
+  const removeFromAgenda = () =>
+    confirm({
+      confirmLabel: "Quitar",
+      destructive: true,
+      icon: "account-remove-outline",
+      message: `${name} dejará de estar en tu agenda de toDus. El chat se conserva.`,
+      onConfirm: async () => {
+        try {
+          await callTodus("todus.contacts.remove", jid);
+          showToast("Contacto quitado de la agenda");
+        } catch (e) {
+          confirm({ title: "Todus", message: todusErrorMessage(e), confirmLabel: "Entendido", hideCancel: true });
+        }
+      },
+      title: "Quitar de la agenda",
+    });
 
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
@@ -218,6 +255,7 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
             <ActivityIndicator style={styles.loader} />
           ) : (
             <>
+              <InfoRow delay={60} icon="card-account-details-outline" label="Nombre en tu agenda" value={agendaName} />
               <InfoRow delay={80} icon="information-outline" label="Info" value={c.description} />
               <InfoRow delay={140} icon="phone-outline" label="Teléfono" onPress={() => copy(`+${number}`, "Número")} value={formatPhone(number)} />
               <InfoRow delay={200} icon="at" label="toDus ID" mono onPress={c.todusId ? () => copy(c.todusId, "ID") : undefined} value={c.todusId} />
@@ -238,6 +276,25 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
                 ))}
               </Animated.View>
 
+              <View style={styles.section}>
+                <Text style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>AGENDA DE TODUS</Text>
+                <PressableScale onPress={() => setNameEdit(agendaName || c.alias || "")} scaleTo={0.985} style={styles.groupRow}>
+                  <View style={styles.infoIcon}>
+                    <MaterialCommunityIcons color="#0d9488" name={inAgenda ? "account-edit-outline" : "account-plus-outline"} size={20} />
+                  </View>
+                  <Text style={styles.flex} variant="titleSmall">{inAgenda ? "Cambiar nombre en la agenda" : "Guardar en la agenda"}</Text>
+                  <MaterialCommunityIcons color={theme.colors.outline} name="chevron-right" size={22} />
+                </PressableScale>
+                {inAgenda ? (
+                  <PressableScale onPress={removeFromAgenda} scaleTo={0.985} style={styles.groupRow}>
+                    <View style={[styles.infoIcon, { backgroundColor: "rgba(220,38,38,0.1)" }]}>
+                      <MaterialCommunityIcons color="#dc2626" name="account-remove-outline" size={20} />
+                    </View>
+                    <Text style={[styles.flex, { color: "#dc2626" }]} variant="titleSmall">Quitar de la agenda</Text>
+                  </PressableScale>
+                ) : null}
+              </View>
+
               {groups.length ? (
                 <View style={styles.section}>
                   <Text style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>GRUPOS EN COMÚN</Text>
@@ -257,6 +314,28 @@ export default function TodusProfile({ jid, contact: seed, onBack, onChat, onOpe
         </View>
       </Animated.ScrollView>
 
+      <SheetFrame
+        footer={
+          <PressableScale disabled={savingName || !(nameEdit || "").trim()} onPress={saveName} style={[styles.saveBtn, (savingName || !(nameEdit || "").trim()) && { opacity: 0.45 }]}>
+            {savingName ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Guardar</Text>}
+          </PressableScale>
+        }
+        onClose={() => setNameEdit(null)}
+        subtitle={formatPhone(number)}
+        title={inAgenda ? "Nombre en la agenda" : "Guardar contacto"}
+        visible={nameEdit !== null}
+      >
+        <RNTextInput
+          autoFocus
+          maxLength={60}
+          onChangeText={setNameEdit}
+          onSubmitEditing={saveName}
+          placeholder="Nombre del contacto"
+          placeholderTextColor={theme.colors.outline}
+          style={[styles.nameField, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
+          value={nameEdit || ""}
+        />
+      </SheetFrame>
       {confirmNode}
       {toast ? (
         <Animated.View entering={ZoomIn.duration(260)} style={styles.toast}>
@@ -285,6 +364,9 @@ const styles = StyleSheet.create({
   infoValue: { fontSize: 15 },
   loader: { marginVertical: 40 },
   mono: { fontFamily: "Menlo", fontSize: 14 },
+  nameField: { borderRadius: 14, fontSize: 16, marginVertical: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  saveBtn: { alignItems: "center", backgroundColor: "#0d9488", borderRadius: 16, paddingVertical: 14 },
+  saveText: { color: "#fff", fontSize: 15, fontWeight: "800" },
   qa: { alignItems: "center", gap: 6 },
   qaIcon: { alignItems: "center", borderRadius: 22, height: 54, justifyContent: "center", width: 54 },
   qaLabel: { fontSize: 12, fontWeight: "700" },
