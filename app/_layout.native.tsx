@@ -13,6 +13,7 @@ import SpotlightNavigation from "../components/spotlight/SpotlightNavigation.nat
 import SiriSearchNavigation from "../components/mcp/SiriSearchNavigation.native";
 import ProxyVpnWidgetSyncHost from "../components/widgets/ProxyVpnWidgetSyncHost";
 import CosmicLogoutHost from "../components/cosmos/CosmicLogoutHost.native";
+import TodusCallHost from "../components/todus/TodusCallHost.native";
 import { appHeaderBlurTargetRef } from "../components/Header/appHeaderBlurTarget";
 import useIosCoursesVisibility from "../hooks/useIosCoursesVisibility";
 import { syncIosCourseVisibility } from "../services/courses/iosCourseVisibility.native";
@@ -65,6 +66,7 @@ export default function RootLayout() {
           <SiriSearchNavigation />
           <ProxyVpnWidgetSyncHost />
           <CosmicLogoutHost isDarkMode={isDarkMode} />
+          <TodusCallHost />
         </PaperProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

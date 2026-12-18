@@ -34,11 +34,9 @@ import MyProfileSheet from "./MyProfileSheet";
 import TodusChat from "./TodusChat";
 import { ChannelView, ChannelsPanel, CreateChannelSheet, JoinLinkSheet } from "./TodusChannels";
 import { StatusesPanel, groupStatuses } from "./TodusStatuses";
-import TodusCallScreen from "./TodusCallScreen";
 import TodusProfile from "./TodusProfile";
 import SwipeToDelete from "./SwipeToDelete";
 import { avatarUri } from "./todusAvatar";
-import { useTodusCallSignals } from "./useTodusCalls";
 import { NewChatSheet, NewGroupSheet, useConfirmSheet } from "./TodusSheets";
 import {
   AnimatedTabs,
@@ -205,13 +203,6 @@ function OnlineStrip({ contacts, onOpen }) {
 
 // ---- pantalla ---------------------------------------------------------------
 
-// Capa global de llamadas: escucha señales de toDus y muestra la pantalla de llamada.
-function CallLayer() {
-  const { contacts } = useTodusLists();
-  useTodusCallSignals();
-  return <TodusCallScreen contacts={contacts} />;
-}
-
 /**
  * Avisa al servidor si Todus esta a la vista (pantalla enfocada y app activa). Mientras lo
  * este no se mandan notificaciones push de toDus. Se repite cada minuto por si la conexion
@@ -249,12 +240,8 @@ function useTodusForeground(enabled) {
 }
 
 export default function TodusScreen() {
-  return (
-    <>
-      <TodusScreenBody />
-      <CallLayer />
-    </>
-  );
+  // La capa de llamadas vive en el layout raiz (TodusCallHost): suena en toda la app.
+  return <TodusScreenBody />;
 }
 
 function TodusScreenBody() {

@@ -10,7 +10,8 @@
 //   llamado   -> ANSWER <sdp>
 //   ambos     -> ICE <sdpMid>$<sdpMLineIndex>$<candidato>  (despues de OFFER/ANSWER)
 //   ambos     -> CONFIG CAMERA_<bool> | MIC_<bool>
-//   ambos     -> END | REJECT ; CHECKING_REQUEST -> CHECKING_RESPONSE yes|no
+//   ambos     -> END | REJECT
+// El CALL viaja como mensaje tcall y el CHECKING_REQUEST/RESPONSE lo resuelve el servidor.
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
 let W = null;
@@ -39,6 +40,7 @@ const IDLE = {
   remoteCamOn: true,
   remoteMicOn: true,
   frontCamera: true,
+  speakerOn: false, // video: altavoz; voz: auricular (como la app de toDus)
   localStream: null,
   remoteStream: null,
   startedAt: null,
@@ -87,12 +89,27 @@ async function iceServers() {
   const cred = await callTodus("todus.call.turn");
   return [
     STUN,
-    ...(cred?.uris || []).map((u) => ({ urls: u.uri, username: cred.username, credential: cred.password })),
+    // StreamPeerConnectionFactory: proto "tcp" -> uri + "?transport=tcp".
+    ...(cred?.uris || []).map((u) => ({
+      urls: String(u.proto || "").toLowerCase() === "tcp" && !String(u.uri).includes("?") ? `${u.uri}?transport=tcp` : u.uri,
+      username: cred.username,
+      credential: cred.password,
+    })),
   ];
 }
 
+const ICE_FAIL_GRACE_MS = 30 * 1000; // el APK reintenta ICE y no cuelga por un fallo puntual
+let iceFailTimer = null;
+
 function createPeer(servers, stream) {
-  pc = new W.RTCPeerConnection({ iceServers: servers });
+  // Misma RTCConfiguration que el APK (UNIFIED_PLAN, MAXBUNDLE, rtcpMux REQUIRE, pool 10).
+  pc = new W.RTCPeerConnection({
+    iceServers: servers,
+    bundlePolicy: "max-bundle",
+    rtcpMuxPolicy: "require",
+    iceCandidatePoolSize: 10,
+    iceTransportPolicy: "all",
+  });
   pendingRemoteIce = [];
   pendingLocalIce = [];
   canSendIce = false;
@@ -100,7 +117,8 @@ function createPeer(servers, stream) {
 
   pc.addEventListener("icecandidate", (e) => {
     const c = e.candidate;
-    if (!c) return;
+    // StreamPeerConnection: solo se señalizan candidatos TURN ("typ relay").
+    if (!c || !String(c.candidate || "").includes("typ relay")) return;
     const cmd = `ICE ${c.sdpMid}$${c.sdpMLineIndex}$${c.candidate}`;
     if (canSendIce) send(cmd);
     else pendingLocalIce.push(cmd);
@@ -111,11 +129,22 @@ function createPeer(servers, stream) {
   });
   pc.addEventListener("connectionstatechange", () => {
     const s = pc?.connectionState;
-    if (s === "connected" && state.phase !== "active") {
-      clearTimeout(ringTimer);
-      set({ phase: "active", startedAt: state.startedAt || Date.now() });
-    } else if (s === "failed") {
-      hangup("No se pudo establecer la conexión");
+    if (s === "connected") {
+      clearTimeout(iceFailTimer);
+      iceFailTimer = null;
+      if (state.phase !== "active") {
+        clearTimeout(ringTimer);
+        set({ phase: "active", startedAt: state.startedAt || Date.now() });
+      }
+    } else if (s === "failed" || s === "disconnected") {
+      // Como el APK: se reintenta ICE (restartIce) y solo se cuelga si no vuelve.
+      if (s === "failed" && typeof pc?.restartIce === "function") pc.restartIce();
+      if (!iceFailTimer) {
+        iceFailTimer = setTimeout(() => {
+          iceFailTimer = null;
+          if (pc && pc.connectionState !== "connected") hangup("Se perdió la conexión");
+        }, ICE_FAIL_GRACE_MS);
+      }
     }
   });
 }
@@ -136,6 +165,8 @@ async function flushRemoteIce() {
 
 function cleanup() {
   clearTimeout(ringTimer);
+  clearTimeout(iceFailTimer);
+  iceFailTimer = null;
   try {
     state.localStream?.getTracks().forEach((t) => t.stop());
   } catch {
@@ -166,7 +197,7 @@ function finish(reason) {
 export async function startCall(peerJid, video) {
   if (state.phase !== "idle" && state.phase !== "ended") return;
   clearTimeout(endTimer);
-  set({ ...IDLE, phase: "outgoing", peerJid, video, outgoing: true, callId: randomCallId(), camOn: video });
+  set({ ...IDLE, phase: "outgoing", peerJid, video, outgoing: true, callId: randomCallId(), camOn: video, speakerOn: video });
 
   if (!webrtcAvailable()) {
     finish("Esta versión de la app no incluye llamadas. Actualízala.");
@@ -199,6 +230,8 @@ export async function acceptCall() {
     set({ localStream: stream, camOn: state.video });
     createPeer(await iceServers(), stream);
     await send(`PICKED ${QUALITY}`);
+    // La pantalla de voz del APK avisa que la camara esta apagada.
+    if (!state.video) send("CONFIG CAMERA_false");
   } catch (e) {
     await send("REJECT");
     finish(todusErrorMessage(e));
@@ -235,6 +268,10 @@ export function toggleCamera() {
   send(`CONFIG CAMERA_${on}`);
 }
 
+export function toggleSpeaker() {
+  set({ speakerOn: !state.speakerOn });
+}
+
 export function flipCamera() {
   state.localStream?.getVideoTracks().forEach((t) => {
     // react-native-webrtc: cambia entre camara frontal y trasera.
@@ -251,12 +288,6 @@ export async function onSignal(sig) {
   const payload = sig.payload || "";
   const samePeer = from && from === state.peerJid;
 
-  if (name === "CHECKING_REQUEST") {
-    const alive = samePeer && ["connecting", "active", "outgoing", "incoming"].includes(state.phase);
-    callTodus("todus.call.signal", from, `CHECKING_RESPONSE ${alive ? "yes" : "no"}`, sig.callId || state.callId).catch(() => {});
-    return;
-  }
-
   if (name === "CALL") {
     const busy = state.phase !== "idle" && state.phase !== "ended";
     if (busy && !samePeer) {
@@ -266,8 +297,16 @@ export async function onSignal(sig) {
     if (busy) return;
     clearTimeout(endTimer);
     const video = payload.split(" ")[1] === "1";
-    set({ ...IDLE, phase: "incoming", peerJid: from, video, outgoing: false, callId: sig.callId || randomCallId(), camOn: video });
-    ringTimer = setTimeout(() => state.phase === "incoming" && finish("Llamada perdida"), RING_TIMEOUT_MS);
+    // El receptor usa su propio callId (CallState del APK); el del llamante solo sirve
+    // para CHECKING_REQUEST, que ya hizo el servidor antes de reenviar el CALL.
+    set({ ...IDLE, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), camOn: video, speakerOn: video });
+    // Reenviada al abrir la app desde el push: ya llevaba `ringingFor` segundos sonando.
+    const left = RING_TIMEOUT_MS - Math.max(0, Number(sig.ringingFor) || 0) * 1000;
+    if (left <= 0) {
+      finish("Llamada perdida");
+      return;
+    }
+    ringTimer = setTimeout(() => state.phase === "incoming" && finish("Llamada perdida"), left);
     return;
   }
 
@@ -279,10 +318,12 @@ export async function onSignal(sig) {
         if (!state.outgoing || !pc) return;
         clearTimeout(ringTimer);
         set({ phase: "connecting" });
-        const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: state.video });
+        // OfferToReceiveAudio/Video = true siempre (WebRtcSessionManagerImpl).
+        const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
         await pc.setLocalDescription(offer);
         await send(`OFFER ${offer.sdp}`);
         flushLocalIce();
+        if (!state.video) send("CONFIG CAMERA_false");
         break;
       }
       case "OFFER": {
@@ -318,7 +359,7 @@ export async function onSignal(sig) {
         finish(state.phase === "outgoing" ? "Llamada rechazada" : "Llamada finalizada");
         break;
       case "END":
-        finish(state.phase === "incoming" ? "Llamada perdida" : "Llamada finalizada");
+        finish(sig.reason || (state.phase === "incoming" ? "Llamada perdida" : "Llamada finalizada"));
         break;
       default:
         break;

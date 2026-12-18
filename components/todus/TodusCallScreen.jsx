@@ -24,6 +24,7 @@ import {
   RTCView,
   toggleCamera,
   toggleMic,
+  toggleSpeaker,
 } from "./todusCallEngine";
 import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale } from "./TodusUi";
@@ -156,6 +157,7 @@ export default function TodusCallScreen({ contacts = [] }) {
           ) : (
             <BlurView intensity={40} style={styles.controls} tint="dark">
               <RoundButton active={!call.micOn} delay={40} icon={call.micOn ? "microphone" : "microphone-off"} label={call.micOn ? "Silenciar" : "Activar"} onPress={toggleMic} size={56} />
+              <RoundButton active={call.speakerOn} delay={60} icon={call.speakerOn ? "volume-high" : "phone-in-talk"} label="Altavoz" onPress={toggleSpeaker} size={56} />
               {call.video ? (
                 <>
                   <RoundButton active={!call.camOn} delay={80} icon={call.camOn ? "video" : "video-off"} label="Cámara" onPress={toggleCamera} size={56} />
