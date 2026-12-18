@@ -21,6 +21,7 @@ import { avatarColor, initials } from "./todusFormat";
 
 export const TODUS_GRADIENT = ["#0f766e", "#0d9488", "#14b8a6"];
 export const TODUS_ACCENT = "#0d9488";
+const tabsFont = 12.5;
 
 export const tap = () => {
   if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
@@ -183,7 +184,7 @@ export function AnimatedTabs({ tabs, value, onChange }) {
             }}
             style={styles.tab}
           >
-            <Text style={[styles.tabLabel, { color: active ? "#fff" : theme.colors.onSurfaceVariant }]}>{t.label}</Text>
+            <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={[styles.tabLabel, { color: active ? "#fff" : theme.colors.onSurfaceVariant }]}>{t.label}</Text>
             {t.badge ? (
               <Animated.View entering={FadeIn} key={`b-${t.badge}`} style={[styles.tabBadge, { backgroundColor: active ? "#fff" : TODUS_ACCENT }]}>
                 <Text style={{ color: active ? TODUS_ACCENT : "#fff", fontSize: 10, fontWeight: "800" }}>{t.badge}</Text>
@@ -297,7 +298,7 @@ const styles = StyleSheet.create({
   scrim: { backgroundColor: "#000" },
   tab: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6, justifyContent: "center", paddingVertical: 10 },
   tabBadge: { alignItems: "center", borderRadius: 9, height: 18, justifyContent: "center", minWidth: 18, paddingHorizontal: 4 },
-  tabLabel: { fontSize: 13, fontWeight: "700" },
+  tabLabel: { flexShrink: 1, fontSize: tabsFont, fontWeight: "700" },
   tabPill: { borderRadius: 14, bottom: 4, left: 4, overflow: "hidden", position: "absolute", top: 4 },
   tabs: { borderRadius: 18, flexDirection: "row", marginHorizontal: 14, marginVertical: 8, padding: 4 },
   typingBubble: { alignSelf: "flex-start", borderRadius: 16, borderBottomLeftRadius: 4, gap: 4, paddingHorizontal: 14, paddingVertical: 10 },

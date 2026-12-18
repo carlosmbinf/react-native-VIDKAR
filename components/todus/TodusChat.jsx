@@ -1,28 +1,25 @@
-import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { KeyboardAvoidingView, Platform, StyleSheet, TextInput as RNTextInput, View } from "react-native";
-import { Button, IconButton, Text, useTheme } from "react-native-paper";
-import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import Animated, {
-  FadeIn,
-  ZoomIn,
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
+import { Button, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
+import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 
 import AppHeader from "../Header/AppHeader";
+import ChatComposer from "./ChatComposer";
+import { ForwardSheet, MessageActionsSheet } from "./ChatSheets";
 import GroupInfoSheet from "./GroupInfoSheet";
+import MediaViewer from "./MediaViewer";
+import MessageBubble, { UploadingBubble } from "./MessageBubble";
 import { startCall } from "./todusCallEngine";
 import { avatarUri } from "./todusAvatar";
-import { PersonAvatar, PressableScale, TODUS_GRADIENT, TypingBubble, tap } from "./TodusUi";
-import { avatarColor, fmtDayLabel, fmtLastSeen, fmtTime, isOnline, peerLabel, presenceLabel, sameDay } from "./todusFormat";
+import { useConfirmSheet } from "./TodusSheets";
+import { PersonAvatar, PressableScale, TypingBubble } from "./TodusUi";
+import { fmtDayLabel, fmtLastSeen, isOnline, peerLabel, presenceLabel, sameDay } from "./todusFormat";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 import { useTodusMessages } from "./useTodusData";
 
 const PAGE = 60;
 const isGroupJid = (jid) => /@muclight\./.test(jid || "");
+const PREVIEW = { image: "📷 Foto", video: "🎬 Vídeo", voice: "🎤 Nota de voz", audio: "🎵 Audio", file: "📄 Archivo", gif: "GIF", sticker: "Sticker", location: "📍 Ubicación", contact: "👤 Contacto" };
 
 // Ultima conexion bajo demanda (el servidor cachea 60 s). Oculta => hidden=true.
 function useLastSeen(jid, enabled) {
@@ -43,44 +40,22 @@ function useLastSeen(jid, enabled) {
   return info;
 }
 
-function SendButton({ enabled, onPress, busy }) {
-  const s = useSharedValue(enabled ? 1 : 0.85);
-  React.useEffect(() => {
-    s.value = withTiming(enabled ? 1 : 0.85, { duration: 160 });
-  }, [enabled, s]);
-  const style = useAnimatedStyle(() => ({ opacity: 0.45 + 0.55 * (s.value - 0.85) / 0.15, transform: [{ scale: s.value }] }));
-  const pop = useSharedValue(1);
-  const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.value }] }));
-  return (
-    <Animated.View style={[style]}>
-      <Animated.View style={popStyle}>
-        <PressableScale
-          haptic={false}
-          onPress={() => {
-            if (!enabled || busy) return;
-            tap();
-            pop.value = withSequence(withTiming(0.8, { duration: 80 }), withTiming(1, { duration: 120 }));
-            onPress();
-          }}
-        >
-          <LinearGradient colors={TODUS_GRADIENT} style={styles.send}>
-            <MaterialCommunityIcons color="#fff" name="send" size={20} />
-          </LinearGradient>
-        </PressableScale>
-      </Animated.View>
-    </Animated.View>
-  );
-}
-
-export default function TodusChat({ contact, contacts, headerColor, myJid, onBack, onOpenProfile, peerJid, room }) {
+export default function TodusChat({ contact, contacts, conversations, headerColor, myJid, onBack, onOpenProfile, peerJid, room, rooms }) {
   const theme = useTheme();
   const group = isGroupJid(peerJid);
   const [limit, setLimit] = React.useState(PAGE);
-  const [text, setText] = React.useState("");
-  const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState("");
   const [infoOpen, setInfoOpen] = React.useState(false);
+  const [actionFor, setActionFor] = React.useState(null);
+  const [forwarding, setForwarding] = React.useState(null);
+  const [replyTo, setReplyTo] = React.useState(null);
+  const [editing, setEditing] = React.useState(null);
+  const [viewing, setViewing] = React.useState(null);
+  const [uploads, setUploads] = React.useState([]);
+  const [highlight, setHighlight] = React.useState(null);
+  const listRef = React.useRef(null);
   const mountedAt = React.useRef(Date.now()).current;
+  const [confirm, confirmNode] = useConfirmSheet();
 
   const { messages, typingFrom } = useTodusMessages(peerJid, limit);
 
@@ -92,25 +67,30 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peerJid]);
 
+  // Al llegar mensajes con el chat abierto se marcan como leidos (envia los <dd> de toDus).
+  const lastIncoming = messages.find((m) => m.direction === "in")?._id;
   React.useEffect(() => {
-    if (messages.length) callTodus("todus.chat.markRead", peerJid).catch(() => {});
-  }, [messages.length, peerJid]);
+    if (lastIncoming) callTodus("todus.chat.markRead", peerJid).catch(() => {});
+  }, [lastIncoming, peerJid]);
 
   const online = !group && isOnline(contact?.presence);
   const lastSeen = useLastSeen(peerJid, !group && !online);
   const title = group ? room?.name || "Grupo" : peerLabel(contact?.name, peerJid);
   // En grupos: nombre y foto de quien escribe (agenda > alias de toDus > numero).
-  const memberByJid = new Map((room?.members || []).map((m) => [m.jid, m]));
-  const contactOf = (jid) => contacts?.find((c) => c.jid === jid);
-  const senderName = (jid) => peerLabel(contactOf(jid)?.name || memberByJid.get(jid)?.alias, jid);
+  const memberByJid = React.useMemo(() => new Map((room?.members || []).map((m) => [m.jid, m])), [room?.members]);
+  const contactByJid = React.useMemo(() => new Map((contacts || []).map((c) => [c.jid, c])), [contacts]);
+  const nameOf = React.useCallback(
+    (jid) => (jid === myJid ? "Tú" : peerLabel(contactByJid.get(jid)?.name || memberByJid.get(jid)?.alias, jid)),
+    [contactByJid, memberByJid, myJid]
+  );
   const senderAvatar = (jid) => {
-    const c = contactOf(jid);
+    const c = contactByJid.get(jid);
     return avatarUri(c?.avatarKey ? c : memberByJid.get(jid));
   };
 
   let status = "";
   if (typingFrom) {
-    status = group ? `${senderName(typingFrom).split(" ")[0]} está escribiendo…` : "escribiendo…";
+    status = group ? `${nameOf(typingFrom).split(" ")[0]} está escribiendo…` : "escribiendo…";
   } else if (group) {
     status = room?.memberCount ? `${room.memberCount} miembros` : "";
   } else if (online) {
@@ -120,21 +100,39 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
     status = seen ? fmtLastSeen(seen) : "";
   }
 
-  const send = async () => {
-    const body = text.trim();
-    if (!body || sending) return;
-    setSending(true);
-    setError("");
-    setText("");
+  const react = async (msg, emoji) => {
     try {
-      await callTodus("todus.chat.send", peerJid, body);
+      await callTodus("todus.chat.react", peerJid, msg.stanzaId, emoji);
     } catch (e) {
-      setText(body);
       setError(todusErrorMessage(e));
-    } finally {
-      setSending(false);
     }
   };
+
+  const remove = (msg, forAll) =>
+    confirm({
+      confirmLabel: forAll ? "Eliminar para todos" : "Eliminar",
+      destructive: true,
+      icon: forAll ? "delete-sweep-outline" : "delete-outline",
+      message: forAll ? "El mensaje se borrará también en el teléfono de los demás." : "El mensaje solo se borrará en VIDKAR.",
+      onConfirm: async () => {
+        try {
+          await callTodus("todus.chat.deleteMessages", peerJid, [msg.stanzaId], forAll);
+        } catch (e) {
+          setError(todusErrorMessage(e));
+        }
+      },
+      title: "Eliminar mensaje",
+    });
+
+  const jumpTo = (stanzaId) => {
+    const index = messages.findIndex((m) => m.stanzaId === stanzaId);
+    if (index < 0) return;
+    listRef.current?.scrollToIndex({ animated: true, index, viewPosition: 0.5 });
+    setHighlight(stanzaId);
+    setTimeout(() => setHighlight(null), 1400);
+  };
+
+  const withPreview = (m) => (m ? { ...m, lastPreview: m.body || PREVIEW[m.kind] || "" } : m);
 
   const renderMessage = ({ item, index }) => {
     const mine = item.direction === "out";
@@ -145,6 +143,7 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
     const lastOfRun = !newer || newer.direction !== item.direction || newer.senderJid !== item.senderJid;
     const fresh = new Date(item.timestamp).getTime() > mountedAt - 1000;
     const showName = group && !mine && item.senderJid && !sameSenderAbove;
+    const msg = item.reactions?.length ? { ...item, reactions: item.reactions.map((r) => ({ ...r, mine: r.jid === myJid })) } : item;
     return (
       <View>
         {newDay ? (
@@ -160,31 +159,21 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
         >
           {group && !mine ? (
             <View style={styles.groupAvatarSlot}>
-              {lastOfRun ? <PersonAvatar jid={item.senderJid} label={senderName(item.senderJid)} size={28} uri={senderAvatar(item.senderJid)} /> : null}
+              {lastOfRun ? <PersonAvatar jid={item.senderJid} label={nameOf(item.senderJid)} size={28} uri={senderAvatar(item.senderJid)} /> : null}
             </View>
           ) : null}
-          {mine ? (
-            <LinearGradient
-              colors={TODUS_GRADIENT}
-              end={{ x: 1, y: 1 }}
-              start={{ x: 0, y: 0 }}
-              style={[styles.bubble, styles.bubbleMine, lastOfRun && styles.tailMine]}
-            >
-              <Text style={styles.bodyMine}>{item.body}</Text>
-              <View style={styles.meta}>
-                <Text style={styles.timeMine}>{fmtTime(item.timestamp)}</Text>
-                <MaterialCommunityIcons color="rgba(255,255,255,0.85)" name={item.state === "sent" ? "check" : "check-all"} size={14} />
-              </View>
-            </LinearGradient>
-          ) : (
-            <View style={[styles.bubble, { backgroundColor: theme.colors.surfaceVariant }, lastOfRun && styles.tailTheirs]}>
-              {showName ? (
-                <Text style={{ color: avatarColor(item.senderJid), fontSize: 12, fontWeight: "800" }}>{senderName(item.senderJid)}</Text>
-              ) : null}
-              <Text style={{ color: theme.colors.onSurface }}>{item.body}</Text>
-              <Text style={[styles.timeTheirs, { color: theme.colors.outline }]}>{fmtTime(item.timestamp)}</Text>
-            </View>
-          )}
+          <MessageBubble
+            highlighted={highlight === item.stanzaId}
+            item={msg}
+            lastOfRun={lastOfRun}
+            mine={mine}
+            nameOf={nameOf}
+            onLongPress={(m) => setActionFor(m)}
+            onOpenMedia={setViewing}
+            onPressReply={jumpTo}
+            senderName={nameOf(item.senderJid)}
+            showName={showName}
+          />
         </Animated.View>
       </View>
     );
@@ -229,53 +218,73 @@ export default function TodusChat({ contact, contacts, headerColor, myJid, onBac
             </Animated.View>
           }
           ListFooterComponent={messages.length >= limit ? <Button compact onPress={() => setLimit((l) => l + PAGE)}>Cargar anteriores</Button> : null}
-          ListHeaderComponent={typingFrom ? <TypingBubble name={group ? senderName(typingFrom).split(" ")[0] : undefined} /> : null}
+          ListHeaderComponent={
+            <View>
+              {uploads.map((u) => (
+                <View key={u.id} style={[styles.bubbleRow, styles.mine, { marginTop: 8 }]}>
+                  <UploadingBubble kind={u.kind} label={u.label} />
+                </View>
+              ))}
+              {typingFrom ? <TypingBubble name={group ? nameOf(typingFrom).split(" ")[0] : undefined} /> : null}
+            </View>
+          }
+          onScrollToIndexFailed={() => {}}
+          ref={listRef}
           renderItem={renderMessage}
         />
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        <Animated.View entering={ZoomIn.duration(260)} style={styles.composerWrap}>
-          <View style={[styles.composer, { backgroundColor: theme.colors.surfaceVariant }]}>
-            <RNTextInput
-              maxLength={4000}
-              multiline
-              onChangeText={setText}
-              placeholder="Escribe un mensaje"
-              placeholderTextColor={theme.colors.outline}
-              style={[styles.input, { color: theme.colors.onSurface }]}
-              value={text}
-            />
-          </View>
-          <SendButton busy={sending} enabled={!!text.trim()} onPress={send} />
-        </Animated.View>
+        <ChatComposer
+          editing={editing}
+          group={group}
+          members={(room?.members || []).filter((m) => m.jid !== myJid)}
+          nameOf={nameOf}
+          onCancelContext={() => {
+            setReplyTo(null);
+            setEditing(null);
+          }}
+          onError={setError}
+          onUploading={setUploads}
+          peerJid={peerJid}
+          replyTo={withPreview(replyTo)}
+        />
       </KeyboardAvoidingView>
+      <MessageActionsSheet
+        message={actionFor}
+        mine={actionFor?.direction === "out"}
+        onClose={() => setActionFor(null)}
+        onDelete={remove}
+        onEdit={(m) => {
+          setReplyTo(null);
+          setEditing(m);
+        }}
+        onForward={setForwarding}
+        onReact={react}
+        onReply={(m) => {
+          setEditing(null);
+          setReplyTo(m);
+        }}
+      />
+      <ForwardSheet contacts={contacts} conversations={conversations} fromPeer={peerJid} message={forwarding} onClose={() => setForwarding(null)} rooms={rooms} />
+      <MediaViewer item={viewing} onClose={() => setViewing(null)} title={viewing ? nameOf(viewing.direction === "out" ? myJid : viewing.senderJid || peerJid) : ""} />
       {group ? <GroupInfoSheet contacts={contacts} myJid={myJid} onClose={() => setInfoOpen(false)} onLeft={onBack} room={room} visible={infoOpen} /> : null}
+      <Snackbar duration={4000} onDismiss={() => setError("")} style={styles.snack} visible={!!error}>
+        {error}
+      </Snackbar>
+      {confirmNode}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  headerActions: { flexDirection: "row" },
-  bodyMine: { color: "#fff" },
-  bubble: { borderRadius: 18, maxWidth: "80%", paddingHorizontal: 13, paddingVertical: 8 },
-  bubbleMine: { alignSelf: "flex-end" },
   bubbleRow: { alignItems: "flex-end", flexDirection: "row", gap: 6 },
-  composer: { borderRadius: 24, flex: 1, minHeight: 46, justifyContent: "center", paddingHorizontal: 16 },
-  composerWrap: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingBottom: 10, paddingHorizontal: 10, paddingTop: 4 },
   dayChip: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4 },
   dayWrap: { alignItems: "center", marginVertical: 10 },
   emptyChat: { alignItems: "center", gap: 6, padding: 40, transform: [{ scaleY: -1 }] },
-  error: { color: "#dc2626", paddingHorizontal: 16 },
   flex: { flex: 1 },
   groupAvatarSlot: { height: 28, width: 28 },
+  headerActions: { flexDirection: "row" },
   headerLeft: { alignItems: "center", flexDirection: "row" },
-  input: { fontSize: 16, maxHeight: 120, paddingVertical: Platform.OS === "ios" ? 10 : 6 },
   listContent: { paddingHorizontal: 12, paddingVertical: 8 },
-  meta: { alignItems: "center", alignSelf: "flex-end", flexDirection: "row", gap: 4 },
   mine: { justifyContent: "flex-end" },
-  send: { alignItems: "center", borderRadius: 23, height: 46, justifyContent: "center", width: 46 },
-  tailMine: { borderBottomRightRadius: 5 },
-  tailTheirs: { borderBottomLeftRadius: 5 },
+  snack: { borderRadius: 14, marginBottom: 80 },
   theirs: { justifyContent: "flex-start" },
-  timeMine: { color: "rgba(255,255,255,0.8)", fontSize: 10 },
-  timeTheirs: { alignSelf: "flex-end", fontSize: 10 },
 });

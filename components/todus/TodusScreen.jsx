@@ -28,7 +28,10 @@ import Animated, {
 } from "react-native-reanimated";
 
 import AppHeader, { MENU_PRINCIPAL_HEADER_COLOR } from "../Header/AppHeader";
+import MyProfileSheet from "./MyProfileSheet";
 import TodusChat from "./TodusChat";
+import { ChannelView, ChannelsPanel, CreateChannelSheet, JoinLinkSheet } from "./TodusChannels";
+import { StatusesPanel, groupStatuses } from "./TodusStatuses";
 import TodusCallScreen from "./TodusCallScreen";
 import TodusProfile from "./TodusProfile";
 import SwipeToDelete from "./SwipeToDelete";
@@ -228,7 +231,9 @@ function TodusScreenBody() {
   const [onlineOnly, setOnlineOnly] = React.useState(false);
   const [sortByLast, setSortByLast] = React.useState(false);
   const [syncing, setSyncing] = React.useState(false);
-  const [sheet, setSheet] = React.useState(null); // 'chat' | 'group'
+  const [sheet, setSheet] = React.useState(null); // 'chat' | 'group' | 'channel' | 'join' | 'me'
+  const [channelSel, setChannelSel] = React.useState(null);
+  const [notice, setNotice] = React.useState("");
 
   // ---- borrar chats deslizando (con deshacer) ---------------------------------
   // El chat se oculta al instante y se borra en el servidor tras unos segundos,
@@ -289,14 +294,15 @@ function TodusScreenBody() {
 
   // Atras de Android: del chat a la lista antes de salir de la pantalla.
   React.useEffect(() => {
-    if (!selected && !profileJid) return undefined;
+    if (!selected && !profileJid && !channelSel) return undefined;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (profileJid) setProfileJid(null);
+      else if (channelSel) setChannelSel(null);
       else setSelected(null);
       return true;
     });
     return () => sub.remove();
-  }, [selected, profileJid]);
+  }, [selected, profileJid, channelSel]);
 
   const contactByJid = React.useMemo(() => new Map(data.contacts.map((c) => [c.jid, c])), [data.contacts]);
   const roomByJid = React.useMemo(() => new Map(data.rooms.map((r) => [r.jid, r])), [data.rooms]);
@@ -421,6 +427,17 @@ function TodusScreenBody() {
     );
   }
 
+  const myJid = `${data.status.phone}@im.todus.cu`;
+
+  // ---- canal ------------------------------------------------------------------
+  if (channelSel) {
+    return (
+      <View style={[styles.flex, root]}>
+        <ChannelView chJid={channelSel} contacts={data.contacts} headerColor={TODUS_HEADER_COLOR} myJid={myJid} onBack={() => setChannelSel(null)} />
+      </View>
+    );
+  }
+
   // ---- chat -------------------------------------------------------------------
   if (selected) {
     return (
@@ -428,12 +445,14 @@ function TodusScreenBody() {
         <TodusChat
           contact={contactByJid.get(selected)}
           contacts={data.contacts}
+          conversations={data.conversations}
           headerColor={TODUS_HEADER_COLOR}
-          myJid={`${data.status.phone}@im.todus.cu`}
+          myJid={myJid}
           onBack={() => setSelected(null)}
           onOpenProfile={() => setProfileJid(selected)}
           peerJid={selected}
           room={roomByJid.get(selected)}
+          rooms={data.rooms}
         />
       </View>
     );
@@ -441,6 +460,9 @@ function TodusScreenBody() {
 
   // ---- lista ------------------------------------------------------------------
   const unread = data.conversations.reduce((n, c) => n + (c.unread || 0), 0);
+  const unseenStatuses = groupStatuses(data.statuses).others.filter((o) => o.unseen).length;
+  const channelUnread = data.channels.reduce((n, c) => n + (c.unread || 0), 0);
+  const listTab = tab === "chats" || tab === "contacts" || tab === "groups";
   const onlineContacts = data.contacts.filter((c) => isOnline(c.presence));
   const items = tab === "chats" ? chatItems : tab === "contacts" ? contactItems : roomItems;
 
@@ -520,17 +542,26 @@ function TodusScreenBody() {
       {header({
         title: "Todus",
         subtitle: data.status.online ? `Conectado · +${data.status.phone}` : data.status.connecting ? "Conectando…" : "Desconectado",
-        actions: <IconButton icon="link-off" iconColor="#fff" onPress={unlink} />,
+        actions: (
+          <View style={styles.headerActions}>
+            <IconButton accessibilityLabel="Mi perfil" icon="account-circle-outline" iconColor="#fff" onPress={() => setSheet("me")} />
+            <IconButton accessibilityLabel="Desvincular" icon="link-off" iconColor="#fff" onPress={unlink} />
+          </View>
+        ),
       })}
-      <Animated.View entering={FadeIn.delay(80)}>
-        <Searchbar elevation={0} onChangeText={setQuery} placeholder="Buscar chats, contactos o grupos" style={styles.search} value={query} />
-      </Animated.View>
+      {tab !== "status" ? (
+        <Animated.View entering={FadeIn.delay(80)}>
+          <Searchbar elevation={0} onChangeText={setQuery} placeholder={tab === "channels" ? "Buscar canales" : "Buscar chats, contactos o grupos"} style={styles.search} value={query} />
+        </Animated.View>
+      ) : null}
       <AnimatedTabs
         onChange={setTab}
         tabs={[
           { value: "chats", label: "Chats", badge: unread || undefined },
           { value: "contacts", label: "Contactos" },
           { value: "groups", label: "Grupos" },
+          { value: "status", label: "Estados", badge: unseenStatuses || undefined },
+          { value: "channels", label: "Canales", badge: channelUnread || undefined },
         ]}
         value={tab}
       />
@@ -541,6 +572,11 @@ function TodusScreenBody() {
           <FilterChip active={sortByLast} icon={syncing ? "loading" : "clock-outline"} label={syncing ? "Consultando…" : "Últ. conexión"} onPress={toggleSort} />
         </Animated.View>
       ) : null}
+      {tab === "status" ? (
+        <StatusesPanel contacts={data.contacts} me={data.status.me} myJid={myJid} onError={setNotice} statuses={data.statuses} />
+      ) : null}
+      {tab === "channels" ? <ChannelsPanel channels={data.channels} onOpen={setChannelSel} query={query} /> : null}
+      {listTab ? (
       <Animated.FlatList
         contentContainerStyle={styles.listContent}
         data={items}
@@ -571,12 +607,31 @@ function TodusScreenBody() {
         }
         renderItem={renderItem}
       />
-      <ExpandableFab
-        actions={[
-          { label: "Nuevo grupo", icon: "account-multiple-plus-outline", onPress: () => setSheet("group") },
-          { label: "Nuevo chat", icon: "message-plus-outline", onPress: () => setSheet("chat") },
-        ]}
+      ) : null}
+      {tab !== "status" ? (
+        <ExpandableFab
+          actions={[
+            { label: "Unirse con enlace", icon: "link-variant-plus", onPress: () => setSheet("join") },
+            { label: "Nuevo canal", icon: "bullhorn-outline", onPress: () => setSheet("channel") },
+            { label: "Nuevo grupo", icon: "account-multiple-plus-outline", onPress: () => setSheet("group") },
+            { label: "Nuevo chat", icon: "message-plus-outline", onPress: () => setSheet("chat") },
+          ]}
+        />
+      ) : null}
+      <CreateChannelSheet onClose={() => setSheet(null)} onCreated={setChannelSel} visible={sheet === "channel"} />
+      <JoinLinkSheet
+        onClose={() => setSheet(null)}
+        onJoined={(kind, jid) => {
+          setNotice(kind === "channel" ? "Te has suscrito al canal" : "Te has unido al grupo");
+          if (kind === "channel") setTab("channels");
+          else if (jid) setSelected(jid);
+        }}
+        visible={sheet === "join"}
       />
+      <MyProfileSheet onClose={() => setSheet(null)} status={data.status} visible={sheet === "me"} />
+      <Snackbar duration={3500} onDismiss={() => setNotice("")} style={styles.snack} visible={!!notice}>
+        {notice}
+      </Snackbar>
       <NewChatSheet contacts={data.contacts} onClose={() => setSheet(null)} onStart={setSelected} visible={sheet === "chat"} />
       <NewGroupSheet contacts={data.contacts} onClose={() => setSheet(null)} onCreated={setSelected} visible={sheet === "group"} />
       <Snackbar
@@ -654,6 +709,7 @@ const styles = StyleSheet.create({
   stripName: { maxWidth: 64 },
   stripTitle: { fontSize: 11, fontWeight: "800", letterSpacing: 1, paddingHorizontal: 18 },
   unread: { alignItems: "center", backgroundColor: "#0d9488", borderRadius: 11, height: 22, justifyContent: "center", minWidth: 22, paddingHorizontal: 6 },
+  headerActions: { flexDirection: "row" },
   snack: { borderRadius: 14, marginBottom: 90 },
   unreadText: { color: "#fff", fontSize: 11, fontWeight: "800" },
 });

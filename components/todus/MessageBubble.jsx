@@ -1,0 +1,376 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { LinearGradient } from "expo-linear-gradient";
+import React from "react";
+import { Image, Linking, Platform, StyleSheet, View } from "react-native";
+import { Text, useTheme } from "react-native-paper";
+import Animated, { FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+
+import { PressableScale, TODUS_GRADIENT } from "./TodusUi";
+import { avatarColor, fmtTime } from "./todusFormat";
+import { fmtBytes, fmtDuration, mediaUri } from "./todusMedia";
+
+const MAX_W = 240;
+
+/** Tamaño de una miniatura respetando la proporcion original. */
+function fitSize(w, h, max = MAX_W) {
+  if (!w || !h) return { width: max, height: max * 0.75 };
+  const r = w / h;
+  if (r >= 1) return { width: max, height: Math.max(90, max / r) };
+  return { width: Math.max(140, (max * 1.25) * r), height: max * 1.25 };
+}
+
+function StateIcon({ state, color }) {
+  if (state === "pending") return <MaterialCommunityIcons color={color} name="clock-outline" size={13} />;
+  if (state === "sent") return <MaterialCommunityIcons color={color} name="check" size={14} />;
+  if (state === "read") return <MaterialCommunityIcons color="#7dd3fc" name="check-all" size={15} />;
+  return <MaterialCommunityIcons color={color} name="check-all" size={14} />;
+}
+
+// ---- reproductor de notas de voz / audio --------------------------------------
+let activePlayer = null; // solo suena uno a la vez
+
+function AudioBubble({ uri, duration, mine, voice }) {
+  const theme = useTheme();
+  const [playing, setPlaying] = React.useState(false);
+  const [pos, setPos] = React.useState(0);
+  const [total, setTotal] = React.useState(duration || 0);
+  const playerRef = React.useRef(null);
+  const progress = useSharedValue(0);
+
+  React.useEffect(() => () => {
+    const p = playerRef.current;
+    if (p) {
+      if (activePlayer === p) activePlayer = null;
+      p.remove();
+    }
+  }, []);
+
+  const toggle = async () => {
+    if (!uri) return;
+    let p = playerRef.current;
+    if (!p) {
+      await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+      p = createAudioPlayer({ uri }, { updateInterval: 200 });
+      playerRef.current = p;
+      p.addListener("playbackStatusUpdate", (st) => {
+        const d = st.duration || total || 1;
+        setTotal(st.duration || total);
+        setPos(st.currentTime || 0);
+        progress.value = withTiming(Math.min(1, (st.currentTime || 0) / d), { duration: 180 });
+        setPlaying(!!st.playing);
+        if (st.didJustFinish) {
+          p.seekTo(0);
+          progress.value = 0;
+          setPos(0);
+        }
+      });
+    }
+    if (playing) {
+      p.pause();
+    } else {
+      if (activePlayer && activePlayer !== p) activePlayer.pause();
+      activePlayer = p;
+      p.play();
+    }
+  };
+
+  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  const fg = mine ? "#fff" : theme.colors.onSurface;
+  const track = mine ? "rgba(255,255,255,0.35)" : theme.colors.outlineVariant;
+  return (
+    <View style={styles.audio}>
+      <PressableScale accessibilityLabel={playing ? "Pausar" : "Reproducir"} onPress={toggle} scaleTo={0.85}>
+        <View style={[styles.playBtn, { backgroundColor: mine ? "rgba(255,255,255,0.22)" : "#0d948822" }]}>
+          <MaterialCommunityIcons color={mine ? "#fff" : "#0d9488"} name={playing ? "pause" : "play"} size={24} />
+        </View>
+      </PressableScale>
+      <View style={styles.audioBody}>
+        <View style={[styles.audioTrack, { backgroundColor: track }]}>
+          <Animated.View style={[styles.audioFill, { backgroundColor: mine ? "#fff" : "#0d9488" }, fill]} />
+        </View>
+        <View style={styles.audioMeta}>
+          <MaterialCommunityIcons color={fg} name={voice ? "microphone" : "music-note"} size={12} style={{ opacity: 0.7 }} />
+          <Text style={{ color: fg, fontSize: 11, opacity: 0.8 }}>{fmtDuration(playing || pos ? pos : total)}</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// ---- contenido segun el tipo ----------------------------------------------------
+function MediaContent({ item, mine, onOpenMedia }) {
+  const theme = useTheme();
+  const m = item.media || {};
+  const uri = mediaUri(item.mediaKey);
+  const fg = mine ? "#fff" : theme.colors.onSurface;
+  switch (item.kind) {
+    case "image":
+    case "gif": {
+      const size = fitSize(m.width, m.height);
+      return (
+        <PressableScale onPress={() => onOpenMedia?.(item)} scaleTo={0.98}>
+          <View style={[styles.mediaBox, size, { backgroundColor: theme.dark ? "#1f2937" : "#e2e8f0" }]}>
+            {uri ? <Image resizeMode="cover" source={{ uri }} style={StyleSheet.absoluteFill} /> : null}
+            {item.kind === "gif" ? (
+              <View style={styles.gifTag}>
+                <Text style={styles.gifText}>GIF</Text>
+              </View>
+            ) : null}
+          </View>
+        </PressableScale>
+      );
+    }
+    case "video": {
+      const size = fitSize(m.width, m.height);
+      return (
+        <PressableScale onPress={() => onOpenMedia?.(item)} scaleTo={0.98}>
+          <View style={[styles.mediaBox, size, { backgroundColor: "#0f172a" }]}>
+            <View style={styles.playOverlay}>
+              <MaterialCommunityIcons color="#fff" name="play" size={34} />
+            </View>
+            <View style={styles.videoInfo}>
+              <MaterialCommunityIcons color="#fff" name="video-outline" size={14} />
+              <Text style={styles.videoText}>{m.duration ? fmtDuration(m.duration) : fmtBytes(m.size)}</Text>
+            </View>
+          </View>
+        </PressableScale>
+      );
+    }
+    case "voice":
+    case "audio":
+      return <AudioBubble duration={m.duration} mine={mine} uri={uri} voice={item.kind === "voice"} />;
+    case "sticker":
+      return uri ? <Image resizeMode="contain" source={{ uri }} style={styles.sticker} /> : <Text style={{ color: fg }}>Sticker</Text>;
+    case "file":
+      return (
+        <PressableScale onPress={() => uri && Linking.openURL(uri)} scaleTo={0.97}>
+          <View style={[styles.file, { backgroundColor: mine ? "rgba(255,255,255,0.16)" : theme.dark ? "#0f172a55" : "#ffffffaa" }]}>
+            <View style={styles.fileIcon}>
+              <MaterialCommunityIcons color="#fff" name="file-document-outline" size={22} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={2} style={{ color: fg, fontWeight: "700" }}>{m.name || "Archivo"}</Text>
+              <Text style={{ color: fg, fontSize: 11, opacity: 0.75 }}>{fmtBytes(m.size) || "Toca para abrir"}</Text>
+            </View>
+            <MaterialCommunityIcons color={fg} name="download-outline" size={20} />
+          </View>
+        </PressableScale>
+      );
+    case "location": {
+      const map = mediaUri(item.mapKey);
+      const { lat, lon } = item.location || {};
+      const open = () =>
+        Linking.openURL(Platform.OS === "ios" ? `http://maps.apple.com/?ll=${lat},${lon}` : `geo:${lat},${lon}?q=${lat},${lon}`).catch(() =>
+          Linking.openURL(`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`)
+        );
+      return (
+        <PressableScale onPress={open} scaleTo={0.98}>
+          <View style={[styles.mediaBox, { width: MAX_W, height: 150, backgroundColor: theme.dark ? "#1f2937" : "#e2e8f0" }]}>
+            {map ? <Image resizeMode="cover" source={{ uri: map }} style={StyleSheet.absoluteFill} /> : null}
+            <View style={styles.pin}>
+              <MaterialCommunityIcons color="#dc2626" name="map-marker" size={34} />
+            </View>
+          </View>
+          <Text style={{ color: fg, fontSize: 12, marginTop: 4, opacity: 0.85 }}>📍 Ubicación compartida</Text>
+        </PressableScale>
+      );
+    }
+    case "contact": {
+      const c = item.contactCard || {};
+      return (
+        <View style={[styles.file, { backgroundColor: mine ? "rgba(255,255,255,0.16)" : theme.dark ? "#0f172a55" : "#ffffffaa" }]}>
+          <View style={[styles.fileIcon, { backgroundColor: avatarColor(c.number) }]}>
+            <MaterialCommunityIcons color="#fff" name="account" size={22} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: fg, fontWeight: "700" }}>{c.name || c.number}</Text>
+            <Text style={{ color: fg, fontSize: 12, opacity: 0.8 }}>{c.number}</Text>
+          </View>
+          <PressableScale onPress={() => Linking.openURL(`tel:${c.number}`)} scaleTo={0.85}>
+            <MaterialCommunityIcons color={fg} name="phone-outline" size={20} />
+          </PressableScale>
+        </View>
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+function LinkCard({ link, mine }) {
+  const theme = useTheme();
+  if (!link || !(link.title || link.description)) return null;
+  const fg = mine ? "#fff" : theme.colors.onSurface;
+  return (
+    <PressableScale onPress={() => link.url && Linking.openURL(link.url)} scaleTo={0.98}>
+      <View style={[styles.link, { borderLeftColor: mine ? "#fff" : "#0d9488", backgroundColor: mine ? "rgba(255,255,255,0.14)" : theme.dark ? "#0f172a55" : "#ffffffaa" }]}>
+        {link.site_name ? <Text style={{ color: fg, fontSize: 11, fontWeight: "800", opacity: 0.8 }}>{link.site_name}</Text> : null}
+        {link.title ? <Text numberOfLines={2} style={{ color: fg, fontWeight: "700" }}>{link.title}</Text> : null}
+        {link.description ? <Text numberOfLines={3} style={{ color: fg, fontSize: 12, opacity: 0.85 }}>{link.description}</Text> : null}
+      </View>
+    </PressableScale>
+  );
+}
+
+/** Texto con menciones resaltadas. */
+function RichText({ body, mentions, color, nameOf }) {
+  if (!mentions?.length) return <Text style={{ color, fontSize: 15 }}>{body}</Text>;
+  const parts = [];
+  let cursor = 0;
+  [...mentions].sort((a, b) => a.offset - b.offset).forEach((m, i) => {
+    if (m.offset < cursor) return;
+    if (m.offset > cursor) parts.push(<Text key={`t${i}`}>{body.slice(cursor, m.offset)}</Text>);
+    parts.push(
+      <Text key={`m${i}`} style={{ fontWeight: "800", textDecorationLine: "underline" }}>
+        {body.slice(m.offset, m.offset + m.length) || `@${nameOf?.(m.user) || ""}`}
+      </Text>
+    );
+    cursor = m.offset + m.length;
+  });
+  if (cursor < body.length) parts.push(<Text key="end">{body.slice(cursor)}</Text>);
+  return <Text style={{ color, fontSize: 15 }}>{parts}</Text>;
+}
+
+export function ReactionsRow({ reactions, mine, onPress }) {
+  const theme = useTheme();
+  if (!reactions?.length) return null;
+  const counts = new Map();
+  reactions.forEach((r) => counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1));
+  return (
+    <Animated.View entering={ZoomIn.duration(200)} style={[styles.reactions, mine ? styles.reactionsMine : styles.reactionsTheirs]}>
+      <PressableScale onPress={onPress} scaleTo={0.9}>
+        <View style={[styles.reactionPill, { backgroundColor: theme.colors.elevation.level3, borderColor: theme.colors.background }]}>
+          {[...counts.entries()].slice(0, 4).map(([emoji, n]) => (
+            <Text key={emoji} style={styles.reactionText}>
+              {emoji}
+              {n > 1 ? <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 11 }}> {n}</Text> : null}
+            </Text>
+          ))}
+        </View>
+      </PressableScale>
+    </Animated.View>
+  );
+}
+
+/**
+ * Burbuja de un mensaje de toDus: texto, adjuntos, cita, reenviado, editado, borrado,
+ * reacciones y estado (pendiente / enviado / entregado / leido).
+ */
+export default function MessageBubble({ item, mine, lastOfRun, showName, senderName, nameOf, onLongPress, onOpenMedia, onPressReply, highlighted }) {
+  const theme = useTheme();
+  const fg = mine ? "#fff" : theme.colors.onSurface;
+  const sticker = item.kind === "sticker";
+  const mediaOnly = !item.body && ["image", "gif", "video", "sticker"].includes(item.kind);
+  const time = (
+    <View style={[styles.meta, mediaOnly && styles.metaOverlay]}>
+      {item.edited && !item.deleted ? <Text style={[styles.time, { color: mine || mediaOnly ? "rgba(255,255,255,0.85)" : theme.colors.outline }]}>editado</Text> : null}
+      <Text style={[styles.time, { color: mine || mediaOnly ? "rgba(255,255,255,0.85)" : theme.colors.outline }]}>{fmtTime(item.timestamp)}</Text>
+      {mine ? <StateIcon color="rgba(255,255,255,0.9)" state={item.state} /> : null}
+    </View>
+  );
+
+  const inner = item.deleted ? (
+    <View style={styles.deletedRow}>
+      <MaterialCommunityIcons color={fg} name="cancel" size={14} style={{ opacity: 0.7 }} />
+      <Text style={{ color: fg, fontStyle: "italic", opacity: 0.75 }}>Mensaje eliminado</Text>
+      {time}
+    </View>
+  ) : (
+    <>
+      {showName ? <Text style={{ color: avatarColor(item.senderJid), fontSize: 12, fontWeight: "800", marginBottom: 2 }}>{senderName}</Text> : null}
+      {item.forwardedFrom ? (
+        <View style={styles.forwarded}>
+          <MaterialCommunityIcons color={fg} name="share-outline" size={13} style={{ opacity: 0.75 }} />
+          <Text style={{ color: fg, fontSize: 11, fontStyle: "italic", opacity: 0.75 }}>Reenviado</Text>
+        </View>
+      ) : null}
+      {item.replyTo ? (
+        <PressableScale onPress={() => onPressReply?.(item.replyTo.id)} scaleTo={0.98}>
+          <View style={[styles.quote, { borderLeftColor: mine ? "#fff" : avatarColor(item.replyTo.senderJid), backgroundColor: mine ? "rgba(255,255,255,0.16)" : theme.dark ? "#0f172a55" : "#0f766e12" }]}>
+            <Text numberOfLines={1} style={{ color: mine ? "#fff" : avatarColor(item.replyTo.senderJid), fontSize: 12, fontWeight: "800" }}>
+              {nameOf?.(item.replyTo.senderJid) || "Mensaje"}
+            </Text>
+            <Text numberOfLines={2} style={{ color: fg, fontSize: 13, opacity: 0.85 }}>{item.replyTo.body || "…"}</Text>
+          </View>
+        </PressableScale>
+      ) : null}
+      {item.kind && item.kind !== "text" ? <MediaContent item={item} mine={mine} onOpenMedia={onOpenMedia} /> : null}
+      {item.body ? <RichText body={item.body} color={fg} mentions={item.mentions} nameOf={nameOf} /> : null}
+      {item.link ? <LinkCard link={item.link} mine={mine} /> : null}
+      {time}
+    </>
+  );
+
+  const bubbleStyle = [
+    styles.bubble,
+    mediaOnly && styles.bubbleMedia,
+    lastOfRun && (mine ? styles.tailMine : styles.tailTheirs),
+    highlighted && styles.highlight,
+  ];
+  return (
+    <View style={{ alignItems: mine ? "flex-end" : "flex-start", maxWidth: "82%" }}>
+      <PressableScale haptic={false} onLongPress={() => onLongPress?.(item)} onPress={() => {}} scaleTo={0.985}>
+        {sticker && !item.deleted ? (
+          <View style={styles.stickerWrap}>
+            {inner}
+          </View>
+        ) : mine ? (
+          <LinearGradient colors={TODUS_GRADIENT} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={bubbleStyle}>
+            {inner}
+          </LinearGradient>
+        ) : (
+          <View style={[...bubbleStyle, { backgroundColor: theme.colors.surfaceVariant }]}>{inner}</View>
+        )}
+      </PressableScale>
+      <ReactionsRow mine={mine} onPress={() => onLongPress?.(item)} reactions={item.reactions} />
+    </View>
+  );
+}
+
+export function UploadingBubble({ label, kind }) {
+  return (
+    <Animated.View entering={FadeIn.duration(200)} style={[styles.bubble, styles.uploading]}>
+      <MaterialCommunityIcons color="#fff" name={kind === "voice" ? "microphone" : "cloud-upload-outline"} size={16} />
+      <Text style={{ color: "#fff", fontSize: 13 }}>{label}</Text>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  audio: { alignItems: "center", flexDirection: "row", gap: 10, minWidth: 200, paddingVertical: 2 },
+  audioBody: { flex: 1, gap: 6 },
+  audioFill: { borderRadius: 3, height: "100%" },
+  audioMeta: { alignItems: "center", flexDirection: "row", gap: 4 },
+  audioTrack: { borderRadius: 3, height: 4, overflow: "hidden" },
+  bubble: { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8 },
+  bubbleMedia: { padding: 4 },
+  deletedRow: { alignItems: "center", flexDirection: "row", gap: 6 },
+  file: { alignItems: "center", borderRadius: 14, flexDirection: "row", gap: 10, marginBottom: 4, minWidth: 210, padding: 10 },
+  fileIcon: { alignItems: "center", backgroundColor: "#0d9488", borderRadius: 12, height: 40, justifyContent: "center", width: 40 },
+  forwarded: { alignItems: "center", flexDirection: "row", gap: 4, marginBottom: 2 },
+  gifTag: { backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 6, left: 8, paddingHorizontal: 6, paddingVertical: 2, position: "absolute", top: 8 },
+  gifText: { color: "#fff", fontSize: 10, fontWeight: "800" },
+  highlight: { borderColor: "#fbbf24", borderWidth: 2 },
+  link: { borderLeftWidth: 3, borderRadius: 10, gap: 2, marginTop: 6, padding: 8 },
+  mediaBox: { alignItems: "center", borderRadius: 14, justifyContent: "center", overflow: "hidden" },
+  meta: { alignItems: "center", alignSelf: "flex-end", flexDirection: "row", gap: 4, marginTop: 2 },
+  metaOverlay: { backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 10, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, position: "absolute", right: 8 },
+  pin: { marginTop: -18 },
+  playBtn: { alignItems: "center", borderRadius: 20, height: 40, justifyContent: "center", width: 40 },
+  playOverlay: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 28, height: 56, justifyContent: "center", width: 56 },
+  quote: { borderLeftWidth: 3, borderRadius: 10, marginBottom: 4, paddingHorizontal: 8, paddingVertical: 5 },
+  reactionPill: { borderRadius: 14, borderWidth: 2, flexDirection: "row", gap: 2, paddingHorizontal: 6, paddingVertical: 1 },
+  reactionText: { fontSize: 14 },
+  reactions: { marginTop: -8, zIndex: 2 },
+  reactionsMine: { alignSelf: "flex-end", marginRight: 8 },
+  reactionsTheirs: { alignSelf: "flex-start", marginLeft: 8 },
+  sticker: { height: 140, width: 140 },
+  stickerWrap: { padding: 2 },
+  tailMine: { borderBottomRightRadius: 5 },
+  tailTheirs: { borderBottomLeftRadius: 5 },
+  time: { fontSize: 10 },
+  uploading: { alignItems: "center", alignSelf: "flex-end", backgroundColor: "#0d9488aa", flexDirection: "row", gap: 8 },
+  videoInfo: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.5)", borderRadius: 8, bottom: 8, flexDirection: "row", gap: 4, left: 8, paddingHorizontal: 6, paddingVertical: 2, position: "absolute" },
+  videoText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+});

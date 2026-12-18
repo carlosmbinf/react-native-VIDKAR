@@ -75,13 +75,17 @@ export function useConfirmSheet() {
     setOpen(true);
   }, []);
   const close = () => setOpen(false);
+  const cancel = () => {
+    close();
+    cfg?.onCancel?.();
+  };
   const color = cfg?.destructive ? "#dc2626" : "#0d9488";
   const node = (
     <SheetFrame
       footer={
         <View style={styles.row2}>
           {cfg?.hideCancel ? null : (
-            <PressableScale onPress={close} style={[styles.confirmBtn, styles.confirmGhost]}>
+            <PressableScale onPress={cancel} style={[styles.confirmBtn, styles.confirmGhost]}>
               <Text style={styles.confirmText}>Cancelar</Text>
             </PressableScale>
           )}
@@ -96,7 +100,7 @@ export function useConfirmSheet() {
           </PressableScale>
         </View>
       }
-      onClose={close}
+      onClose={open ? cancel : close}
       title={cfg?.title || ""}
       visible={open}
     >

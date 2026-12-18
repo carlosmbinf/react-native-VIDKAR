@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import * as ImagePicker from "expo-image-picker";
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, Share, StyleSheet, TextInput, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 
@@ -8,6 +9,7 @@ import { SheetFrame, SheetList, useConfirmSheet } from "./TodusSheets";
 import { avatarUri } from "./todusAvatar";
 import { PersonAvatar, PressableScale } from "./TodusUi";
 import { formatPhone, isOnline, peerLabel } from "./todusFormat";
+import { uploadTodusFile } from "./todusMedia";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
 const ROLE = { owner: "Propietario", admin: "Admin", member: "Miembro" };
@@ -20,6 +22,10 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [loading, setLoading] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
+  const [draftName, setDraftName] = React.useState("");
+  const [draftSubject, setDraftSubject] = React.useState("");
+  const [photoBusy, setPhotoBusy] = React.useState(false);
   const [confirm, confirmNode] = useConfirmSheet();
   const roomJid = room?.jid;
 
@@ -76,6 +82,49 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
       setAdding(false);
     });
   const remove = (jid) => run(() => callTodus("todus.groups.removeMember", room.jid, jid));
+  const startEdit = () => {
+    setDraftName(room.name || "");
+    setDraftSubject(room.subject || "");
+    setEditing(true);
+  };
+  const saveInfo = () =>
+    run(async () => {
+      const patch = {};
+      if (draftName.trim() && draftName.trim() !== room.name) patch.name = draftName.trim();
+      if (draftSubject.trim() !== (room.subject || "")) patch.subject = draftSubject.trim();
+      if (Object.keys(patch).length) await callTodus("todus.groups.setInfo", room.jid, patch);
+      setEditing(false);
+    });
+  const changePhoto = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({ allowsEditing: true, aspect: [1, 1], mediaTypes: ["images"], quality: 0.9 });
+    if (res.canceled) return;
+    setPhotoBusy(true);
+    setError("");
+    try {
+      await uploadTodusFile("todus.groups.photoTicket", [room.jid], res.assets[0].uri);
+    } catch (e) {
+      setError(todusErrorMessage(e));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+  const removePhoto = () => run(() => callTodus("todus.groups.removePhoto", room.jid));
+  const setAdmin = (member, label) => {
+    const makeAdmin = member.affiliation !== "admin";
+    confirm({
+      confirmLabel: makeAdmin ? "Nombrar admin" : "Quitar admin",
+      icon: makeAdmin ? "shield-account-outline" : "shield-off-outline",
+      message: makeAdmin ? `${label} podrá añadir y expulsar miembros y cambiar la información del grupo.` : `${label} dejará de administrar el grupo.`,
+      onConfirm: () => run(() => callTodus("todus.groups.setAdmin", room.jid, member.jid, makeAdmin)),
+      title: makeAdmin ? "Nombrar administrador" : "Quitar administrador",
+    });
+  };
+  const shareLink = () =>
+    run(async () => {
+      const { url } = await callTodus("todus.groups.inviteLink", room.jid);
+      await Share.share({ message: `Únete a ${room.name || "mi grupo"} en toDus: ${url}`, url });
+    });
+
   const toggle = (jid) => setPicked((p) => (p.includes(jid) ? p.filter((x) => x !== jid) : [...p, jid]));
 
   const leave = () =>
@@ -101,7 +150,16 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
       footer={
         <>
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          {adding ? (
+          {editing ? (
+            <View style={styles.row2}>
+              <PressableScale onPress={() => setEditing(false)} style={[styles.btn, { backgroundColor: theme.colors.surfaceVariant }]}>
+                <Text style={styles.btnText}>Cancelar</Text>
+              </PressableScale>
+              <PressableScale disabled={busy || !draftName.trim()} onPress={saveInfo} style={[styles.btn, styles.btnPrimary, (busy || !draftName.trim()) && styles.disabled]}>
+                {busy ? <ActivityIndicator color="#fff" /> : <Text style={[styles.btnText, { color: "#fff" }]}>Guardar</Text>}
+              </PressableScale>
+            </View>
+          ) : adding ? (
             <View style={styles.row2}>
               <PressableScale onPress={() => { setAdding(false); setPicked([]); }} style={[styles.btn, { backgroundColor: theme.colors.surfaceVariant }]}>
                 <Text style={styles.btnText}>Volver</Text>
@@ -128,13 +186,28 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
       }
       onClose={onClose}
       subtitle={adding ? "Elige contactos para añadir" : undefined}
-      title={adding ? "Añadir miembros" : room.name || "Grupo"}
+      title={adding ? "Añadir miembros" : editing ? "Editar grupo" : room.name || "Grupo"}
       visible={visible}
     >
-      {!adding ? (
+      {editing ? (
+        <Animated.View entering={FadeIn.duration(200)} style={styles.form}>
+          <Text style={[styles.section, { color: theme.colors.onSurfaceVariant }]}>NOMBRE</Text>
+          <TextInput maxLength={60} onChangeText={setDraftName} placeholder="Nombre del grupo" placeholderTextColor={theme.colors.outline} style={[styles.field, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]} value={draftName} />
+          <Text style={[styles.section, { color: theme.colors.onSurfaceVariant }]}>DESCRIPCIÓN</Text>
+          <TextInput maxLength={500} multiline onChangeText={setDraftSubject} placeholder="De qué trata el grupo" placeholderTextColor={theme.colors.outline} style={[styles.field, styles.fieldMulti, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]} value={draftSubject} />
+        </Animated.View>
+      ) : null}
+      {!adding && !editing ? (
         <Animated.View entering={FadeIn.duration(220)} style={styles.hero}>
           <Animated.View entering={ZoomIn.duration(260)}>
-            <PersonAvatar group jid={room.jid} label={room.name || "Grupo"} ring size={92} uri={avatarUri(room)} />
+            <PressableScale disabled={!canManage || photoBusy} onPress={changePhoto} scaleTo={0.94}>
+              <PersonAvatar group jid={room.jid} label={room.name || "Grupo"} ring size={92} uri={avatarUri(room)} />
+              {canManage ? (
+                <View style={styles.camBadge}>
+                  {photoBusy ? <ActivityIndicator color="#fff" size="small" /> : <MaterialCommunityIcons color="#fff" name="camera-outline" size={16} />}
+                </View>
+              ) : null}
+            </PressableScale>
           </Animated.View>
           <Text numberOfLines={2} style={styles.heroName} variant="titleLarge">{room.name || "Grupo"}</Text>
           {room.subject ? (
@@ -144,6 +217,11 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
             <Badge icon="shield-account-outline" label={`Eres ${(ROLE[room.myAffiliation] || "miembro").toLowerCase()}`} />
             {ownerJid ? <Badge icon="crown-outline" label={`Creado por ${nameOf(ownerJid, ownerMember?.alias)}`} /> : null}
           </View>
+          <View style={styles.quick}>
+            {canManage ? <QuickAction icon="pencil-outline" label="Editar" onPress={startEdit} /> : null}
+            {canManage && room.avatarKey ? <QuickAction icon="image-remove" label="Quitar foto" onPress={removePhoto} /> : null}
+            {room.myAffiliation === "owner" || room.shareId ? <QuickAction icon="link-variant" label="Invitar" onPress={shareLink} /> : null}
+          </View>
           <View style={styles.stats}>
             <Stat label="Miembros" value={total} />
             <Stat label="Admins" value={members.length ? adminCount : "–"} />
@@ -151,14 +229,14 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
           </View>
         </Animated.View>
       ) : null}
-      {!adding ? (
+      {!adding && !editing ? (
         <View style={styles.sectionRow}>
           <Text style={[styles.section, { color: theme.colors.onSurfaceVariant }]}>{`MIEMBROS · ${total}`}</Text>
           {loading ? <Text style={styles.updating}>Actualizando…</Text> : null}
         </View>
       ) : null}
       <SheetList
-        data={data}
+        data={editing ? [] : data}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(m) => m.jid}
         ListEmptyComponent={
@@ -172,6 +250,7 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
         }
         renderItem={({ item, index }) => {
           const label = nameOf(item.jid, item.alias);
+          if (editing) return null;
           if (adding) {
             const on = picked.includes(item.jid);
             return (
@@ -212,6 +291,11 @@ export default function GroupInfoSheet({ contacts = [], myJid, onClose, onLeft, 
                   <Text style={[styles.role, item.affiliation === "owner" && styles.roleOwner]}>{role}</Text>
                 </View>
               ) : null}
+              {room.myAffiliation === "owner" && !me && item.affiliation !== "owner" ? (
+                <PressableScale accessibilityLabel={item.affiliation === "admin" ? `Quitar admin a ${label}` : `Nombrar admin a ${label}`} disabled={busy} onPress={() => setAdmin(item, label)} scaleTo={0.85} style={styles.adminBtn}>
+                  <MaterialCommunityIcons color="#0d9488" name={item.affiliation === "admin" ? "shield-off-outline" : "shield-plus-outline"} size={20} />
+                </PressableScale>
+              ) : null}
               {canManage && !me && item.affiliation !== "owner" ? (
                 <PressableScale accessibilityLabel={`Expulsar a ${label}`} disabled={busy} onPress={() => remove(item.jid)} scaleTo={0.85} style={styles.removeBtn}>
                   <MaterialCommunityIcons color="#dc2626" name="account-remove-outline" size={20} />
@@ -235,6 +319,18 @@ function Badge({ icon, label }) {
       <MaterialCommunityIcons color="#0d9488" name={icon} size={14} />
       <Text numberOfLines={1} style={styles.badgeText}>{label}</Text>
     </View>
+  );
+}
+
+function QuickAction({ icon, label, onPress }) {
+  const theme = useTheme();
+  return (
+    <PressableScale onPress={onPress} scaleTo={0.9}>
+      <View style={[styles.quickBtn, { backgroundColor: theme.colors.surfaceVariant }]}>
+        <MaterialCommunityIcons color="#0d9488" name={icon} size={20} />
+        <Text style={styles.quickText}>{label}</Text>
+      </View>
+    </PressableScale>
   );
 }
 
@@ -263,6 +359,14 @@ function SkeletonRow() {
 }
 
 const styles = StyleSheet.create({
+  adminBtn: { backgroundColor: "rgba(13,148,136,0.1)", borderRadius: 14, padding: 8 },
+  camBadge: { alignItems: "center", backgroundColor: "#0d9488", borderColor: "#fff", borderRadius: 15, borderWidth: 2, bottom: 0, height: 30, justifyContent: "center", position: "absolute", right: 0, width: 30 },
+  field: { borderRadius: 14, fontSize: 16, paddingHorizontal: 14, paddingVertical: 12 },
+  fieldMulti: { minHeight: 90, textAlignVertical: "top" },
+  form: { gap: 8, paddingVertical: 6 },
+  quick: { flexDirection: "row", gap: 8, marginTop: 8 },
+  quickBtn: { alignItems: "center", borderRadius: 14, gap: 2, minWidth: 78, paddingHorizontal: 10, paddingVertical: 8 },
+  quickText: { fontSize: 11, fontWeight: "700" },
   badge: { alignItems: "center", borderRadius: 12, flexDirection: "row", gap: 5, maxWidth: "100%", paddingHorizontal: 10, paddingVertical: 5 },
   badgeText: { fontSize: 12, fontWeight: "700" },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 4 },
