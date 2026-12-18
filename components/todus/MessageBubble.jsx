@@ -2,13 +2,13 @@ import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { Image, Linking, Platform, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import Animated, { FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 import { PressableScale, TODUS_GRADIENT } from "./TodusUi";
 import { avatarColor, fmtTime } from "./todusFormat";
-import { fmtBytes, fmtDuration, mediaUri } from "./todusMedia";
+import { fmtBytes, fmtDuration, mediaUri, saveAndShareMedia } from "./todusMedia";
 
 const MAX_W = 240;
 
@@ -99,6 +99,40 @@ function AudioBubble({ uri, duration, mine, voice }) {
 }
 
 // ---- contenido segun el tipo ----------------------------------------------------
+/** Archivo: se descarga con su nombre real y se abre el menu para guardarlo o abrirlo. */
+function FileBubble({ item, mine, fg }) {
+  const theme = useTheme();
+  const m = item.media || {};
+  const [state, setState] = React.useState("idle"); // idle | loading | error
+  const open = async () => {
+    if (state === "loading") return;
+    setState("loading");
+    try {
+      await saveAndShareMedia(item);
+      setState("idle");
+    } catch {
+      setState("error");
+    }
+  };
+  let hint = fmtBytes(m.size) || "Toca para guardar o abrir";
+  if (state === "loading") hint = "Descargando…";
+  if (state === "error") hint = "No se pudo descargar. Toca para reintentar";
+  return (
+    <PressableScale onPress={open} scaleTo={0.97}>
+      <View style={[styles.file, { backgroundColor: mine ? "rgba(255,255,255,0.16)" : theme.dark ? "#0f172a55" : "#ffffffaa" }]}>
+        <View style={styles.fileIcon}>
+          <MaterialCommunityIcons color="#fff" name="file-document-outline" size={22} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={2} style={{ color: fg, fontWeight: "700" }}>{m.name || "Archivo"}</Text>
+          <Text style={{ color: state === "error" ? "#dc2626" : fg, fontSize: 11, opacity: 0.75 }}>{hint}</Text>
+        </View>
+        {state === "loading" ? <ActivityIndicator color={fg} size="small" /> : <MaterialCommunityIcons color={fg} name="download-outline" size={20} />}
+      </View>
+    </PressableScale>
+  );
+}
+
 function MediaContent({ item, mine, onOpenMedia }) {
   const theme = useTheme();
   const m = item.media || {};
@@ -143,20 +177,7 @@ function MediaContent({ item, mine, onOpenMedia }) {
     case "sticker":
       return uri ? <Image resizeMode="contain" source={{ uri }} style={styles.sticker} /> : <Text style={{ color: fg }}>Sticker</Text>;
     case "file":
-      return (
-        <PressableScale onPress={() => uri && Linking.openURL(uri)} scaleTo={0.97}>
-          <View style={[styles.file, { backgroundColor: mine ? "rgba(255,255,255,0.16)" : theme.dark ? "#0f172a55" : "#ffffffaa" }]}>
-            <View style={styles.fileIcon}>
-              <MaterialCommunityIcons color="#fff" name="file-document-outline" size={22} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={2} style={{ color: fg, fontWeight: "700" }}>{m.name || "Archivo"}</Text>
-              <Text style={{ color: fg, fontSize: 11, opacity: 0.75 }}>{fmtBytes(m.size) || "Toca para abrir"}</Text>
-            </View>
-            <MaterialCommunityIcons color={fg} name="download-outline" size={20} />
-          </View>
-        </PressableScale>
-      );
+      return <FileBubble fg={fg} item={item} mine={mine} />;
     case "location": {
       const map = mediaUri(item.mapKey);
       const { lat, lon } = item.location || {};

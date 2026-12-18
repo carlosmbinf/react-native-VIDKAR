@@ -1,4 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 
 import { getMeteorHttpOriginUrl } from "../../services/appUrls";
 import { callTodus } from "./useTodusAccess";
@@ -13,6 +14,43 @@ const origin = () => getMeteorHttpOriginUrl() || "";
 export const mediaUri = (key) => (key && origin() ? `${origin()}/todus/media/${key}` : undefined);
 export const stickerUri = (pack, file) =>
   pack && file && origin() ? `${origin()}/todus/sticker/${encodeURIComponent(pack)}/${encodeURIComponent(file)}` : undefined;
+
+const DEFAULT_EXT = { image: "jpg", gif: "gif", video: "mp4", voice: "m4a", audio: "mp3", sticker: "webp" };
+
+/** Nombre de archivo seguro para el sistema de ficheros, conservando el original. */
+export function fileNameFor(item) {
+  const raw = String(item?.media?.name || item?.name || "").split(/[\\/]/).pop().trim();
+  const clean = raw.replace(/[\u0000-\u001f<>:"|?*]/g, "_").slice(0, 120);
+  if (clean && /\.[A-Za-z0-9]{1,6}$/.test(clean)) return clean;
+  const ext = DEFAULT_EXT[item?.kind] || "bin";
+  return `${clean || `toDus-${String(item?.mediaKey || Date.now()).slice(0, 8)}`}.${ext}`;
+}
+
+/**
+ * Descarga un adjunto con su nombre real y abre el menu del sistema para guardarlo o
+ * abrirlo (en iOS "Guardar en Archivos"). Antes se abria la URL y el archivo salia
+ * con la llave interna como nombre y sin tipo.
+ */
+export async function saveAndShareMedia(item) {
+  const uri = mediaUri(item?.mediaKey);
+  if (!uri) throw new Error("Archivo no disponible");
+  const dir = `${FileSystem.cacheDirectory}todus/${item.mediaKey}/`;
+  const target = dir + fileNameFor(item);
+  const info = await FileSystem.getInfoAsync(target);
+  let mimeType;
+  if (!info.exists || !info.size) {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+    const res = await FileSystem.downloadAsync(`${uri}?download=1`, target);
+    if (res.status !== 200 && res.status !== 206) {
+      await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
+      throw new Error("No se pudo descargar el archivo");
+    }
+    mimeType = res.headers?.["Content-Type"] || res.headers?.["content-type"];
+  }
+  if (!(await Sharing.isAvailableAsync())) throw new Error("No se puede compartir en este dispositivo");
+  await Sharing.shareAsync(target, { dialogTitle: fileNameFor(item), mimeType: mimeType?.split(";")[0] });
+  return target;
+}
 
 /** Sube un archivo local con el ticket recibido de `method(...args)`; devuelve la respuesta del servidor. */
 export async function uploadTodusFile(method, args, fileUri) {

@@ -1,6 +1,4 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system/legacy";
 import React from "react";
 import { ActivityIndicator, Image, Modal, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Text } from "react-native-paper";
@@ -9,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PressableScale } from "./TodusUi";
 import { fmtTime } from "./todusFormat";
-import { mediaUri } from "./todusMedia";
+import { mediaUri, saveAndShareMedia } from "./todusMedia";
 
 const { VLCPlayer } = require("react-native-vlc-media-player");
 
@@ -28,11 +26,7 @@ export default function MediaViewer({ item, onClose, title }) {
     if (!uri || sharing) return;
     setSharing(true);
     try {
-      const ext = video ? "mp4" : item.kind === "gif" ? "gif" : "jpg";
-      const target = `${FileSystem.cacheDirectory}todus-${item.mediaKey}.${ext}`;
-      const info = await FileSystem.getInfoAsync(target);
-      if (!info.exists) await FileSystem.downloadAsync(uri, target);
-      await Sharing.shareAsync(target);
+      await saveAndShareMedia(item);
     } catch {
       // compartir cancelado o no disponible
     } finally {
