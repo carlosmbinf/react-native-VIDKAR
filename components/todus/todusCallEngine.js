@@ -282,7 +282,15 @@ export function flipCamera() {
 
 // ---- señales entrantes (publicacion todus.calls) -------------------------------
 
-export async function onSignal(sig) {
+// Las señales se procesan de una en una: OFFER/ANSWER son asincronos y dos a la vez dejan
+// la conexion en un estado invalido ("Called in wrong state: stable").
+let signalQueue = Promise.resolve();
+export function onSignal(sig) {
+  signalQueue = signalQueue.then(() => handleSignal(sig)).catch(() => {});
+  return signalQueue;
+}
+
+async function handleSignal(sig) {
   const from = sig.fromJid;
   const name = sig.name;
   const payload = sig.payload || "";
@@ -328,8 +336,11 @@ export async function onSignal(sig) {
       }
       case "OFFER": {
         if (!pc) return;
+        // Repetida (ya respondida) o llegada en mitad de otra negociacion: se ignora.
+        if (pc.signalingState !== "stable" || pc.remoteDescription?.sdp === payload) return;
         await pc.setRemoteDescription(new W.RTCSessionDescription({ type: "offer", sdp: payload }));
         await flushRemoteIce();
+        if (pc.signalingState !== "have-remote-offer") return;
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await send(`ANSWER ${answer.sdp}`);
@@ -337,7 +348,8 @@ export async function onSignal(sig) {
         break;
       }
       case "ANSWER": {
-        if (!pc) return;
+        // Solo vale si esperamos respuesta a nuestra oferta; una repetida se ignora.
+        if (!pc || pc.signalingState !== "have-local-offer") return;
         await pc.setRemoteDescription(new W.RTCSessionDescription({ type: "answer", sdp: payload }));
         await flushRemoteIce();
         break;
