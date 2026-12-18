@@ -39,13 +39,28 @@ function LazyCallLayer() {
   return <Layer />;
 }
 
-export default function TodusCallHost() {
-  const loggedIn = Meteor.useTracker(() => Boolean(Meteor.userId()), []);
+// Solo con acceso a Todus (useTodusAccess suscribe `todus.access`).
+function AccessGate() {
   const hasAccess = useTodusAccess();
-  if (!loggedIn || !hasAccess) return null;
+  return hasAccess ? <LazyCallLayer /> : null;
+}
+
+export default function TodusCallHost() {
+  // Este host se monta en el layout raiz, ANTES de que la app llame a Meteor.connect():
+  // sin conexion DDP, Meteor.subscribe revienta ("Cannot read property 'sub' of null")
+  // y la app se cierra al abrirse. Nada se suscribe hasta estar conectado y con sesion.
+  // Basta con la primera conexion (despues la conexion DDP ya existe): un corte breve no
+  // debe desmontar una llamada en curso. Sin sesion (logout) se desmonta.
+  const { connected, loggedIn } = Meteor.useTracker(
+    () => ({ connected: Boolean(Meteor.status().connected), loggedIn: Boolean(Meteor.userId()) }),
+    []
+  );
+  const armed = React.useRef(false);
+  if (connected) armed.current = true;
+  if (!armed.current || !loggedIn) return null;
   return (
     <CallErrorBoundary>
-      <LazyCallLayer />
+      <AccessGate />
     </CallErrorBoundary>
   );
 }
