@@ -298,7 +298,6 @@ export function onSignal(sig) {
 }
 
 async function handleSignal(sig) {
-  loadW();
   const from = sig.fromJid;
   const name = sig.name;
   const payload = sig.payload || "";
@@ -363,6 +362,9 @@ async function handleSignal(sig) {
         break;
       }
       case "ICE": {
+        // Solo llega con una llamada en curso con este contacto (samePeer); los candidatos
+        // previos a la descripcion remota se guardan como antes.
+        if (!loadW()) return;
         const [mid, index, ...rest] = payload.split("$");
         const candidate = new W.RTCIceCandidate({ sdpMid: mid, sdpMLineIndex: Number(index), candidate: rest.join("$") });
         if (pc?.remoteDescription) await pc.addIceCandidate(candidate).catch(() => {});
