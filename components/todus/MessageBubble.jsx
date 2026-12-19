@@ -28,70 +28,156 @@ function StateIcon({ state, color }) {
 }
 
 // ---- reproductor de notas de voz / audio --------------------------------------
+// El servidor convierte a AAC/MP4 lo que iOS no reproduce (las notas de voz del APK
+// oficial son 3GP/AMR-WB). `?a=2` evita reutilizar respuestas antiguas en cache.
 let activePlayer = null; // solo suena uno a la vez
+const LOAD_TIMEOUT_MS = 20000;
+
+// Reproduccion normal por el altavoz: si antes se grabo una nota o hubo una llamada, iOS
+// queda en modo grabacion/auricular y el audio sale bajito por el auricular.
+const playbackMode = () =>
+  setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldRouteThroughEarpiece: false, interruptionMode: "duckOthers" }).catch(() => {});
 
 function AudioBubble({ uri, duration, mine, voice }) {
   const theme = useTheme();
-  const [playing, setPlaying] = React.useState(false);
+  const [status, setStatus] = React.useState("idle"); // idle | loading | playing | paused | error
   const [pos, setPos] = React.useState(0);
-  const [total, setTotal] = React.useState(duration || 0);
+  const [total, setTotal] = React.useState(Number(duration) || 0);
+  const [barW, setBarW] = React.useState(0);
   const playerRef = React.useRef(null);
+  const timeoutRef = React.useRef(null);
+  const wantRef = React.useRef(false); // el usuario pidio reproducir
+  const wasPlayingRef = React.useRef(false);
   const progress = useSharedValue(0);
+  const src = uri ? `${uri}?a=2` : undefined;
 
-  React.useEffect(() => () => {
+  const release = React.useCallback(() => {
+    clearTimeout(timeoutRef.current);
     const p = playerRef.current;
-    if (p) {
-      if (activePlayer === p) activePlayer = null;
+    playerRef.current = null;
+    if (!p) return;
+    if (activePlayer === p) activePlayer = null;
+    try {
       p.remove();
+    } catch {
+      // ya liberado
     }
   }, []);
 
+  React.useEffect(() => release, [release]);
+
+  const ensurePlayer = () => {
+    if (playerRef.current) return playerRef.current;
+    const p = createAudioPlayer({ uri: src }, { updateInterval: 200 });
+    playerRef.current = p;
+    p.addListener("playbackStatusUpdate", (st) => {
+      if (playerRef.current !== p) return;
+      if (st.isLoaded) clearTimeout(timeoutRef.current);
+      const d = st.duration > 0 ? st.duration : 0;
+      if (d) setTotal(d);
+      const t = st.currentTime || 0;
+      setPos(t);
+      progress.value = withTiming(d ? Math.min(1, t / d) : 0, { duration: 180 });
+      if (st.didJustFinish) {
+        wantRef.current = false;
+        wasPlayingRef.current = false;
+        p.pause();
+        p.seekTo(0);
+        progress.value = 0;
+        setPos(0);
+        setStatus("paused");
+        return;
+      }
+      if (st.isLoaded && st.playing) {
+        wasPlayingRef.current = true;
+        setStatus(st.isBuffering ? "loading" : "playing");
+      } else if (st.isLoaded && (!wantRef.current || wasPlayingRef.current)) {
+        // Pausa del usuario o del sistema (otra app, llamada): queda en pausa, no "cargando".
+        wantRef.current = false;
+        wasPlayingRef.current = false;
+        setStatus("paused");
+      }
+    });
+    return p;
+  };
+
   const toggle = async () => {
-    if (!uri) return;
-    let p = playerRef.current;
-    if (!p) {
-      await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-      p = createAudioPlayer({ uri }, { updateInterval: 200 });
-      playerRef.current = p;
-      p.addListener("playbackStatusUpdate", (st) => {
-        const d = st.duration || total || 1;
-        setTotal(st.duration || total);
-        setPos(st.currentTime || 0);
-        progress.value = withTiming(Math.min(1, (st.currentTime || 0) / d), { duration: 180 });
-        setPlaying(!!st.playing);
-        if (st.didJustFinish) {
-          p.seekTo(0);
-          progress.value = 0;
-          setPos(0);
+    if (!src) return;
+    if (status === "playing" || status === "loading") {
+      const p = playerRef.current;
+      wantRef.current = false;
+      wasPlayingRef.current = false;
+      p?.pause();
+      clearTimeout(timeoutRef.current);
+      setStatus("paused");
+      return;
+    }
+    if (status === "error") release();
+    await playbackMode();
+    const p = ensurePlayer();
+    if (activePlayer && activePlayer !== p) {
+      try {
+        activePlayer.pause();
+      } catch {
+        // liberado
+      }
+    }
+    activePlayer = p;
+    wantRef.current = true;
+    wasPlayingRef.current = false;
+    if (!p.isLoaded) {
+      setStatus("loading");
+      clearTimeout(timeoutRef.current);
+      // Si no carga (red caida o formato no soportado) no se queda "pausado" en 0:00.
+      timeoutRef.current = setTimeout(() => {
+        if (playerRef.current === p && !p.isLoaded) {
+          release();
+          setStatus("error");
         }
-      });
+      }, LOAD_TIMEOUT_MS);
     }
-    if (playing) {
-      p.pause();
-    } else {
-      if (activePlayer && activePlayer !== p) activePlayer.pause();
-      activePlayer = p;
-      p.play();
-    }
+    p.play();
+  };
+
+  const seek = (e) => {
+    const p = playerRef.current;
+    if (!p || !total || !barW) return;
+    const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / barW));
+    p.seekTo(ratio * total);
+    progress.value = ratio;
+    setPos(ratio * total);
   };
 
   const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
   const fg = mine ? "#fff" : theme.colors.onSurface;
+  const accent = mine ? "#fff" : "#0d9488";
   const track = mine ? "rgba(255,255,255,0.35)" : theme.colors.outlineVariant;
+  const playing = status === "playing";
+  const icon = status === "error" ? "reload" : playing ? "pause" : "play";
+  const label = status === "error" ? "No se pudo reproducir. Toca para reintentar" : playing ? "Pausar" : "Reproducir";
   return (
     <View style={styles.audio}>
-      <PressableScale accessibilityLabel={playing ? "Pausar" : "Reproducir"} onPress={toggle} scaleTo={0.85}>
+      <PressableScale accessibilityLabel={label} onPress={toggle} scaleTo={0.85}>
         <View style={[styles.playBtn, { backgroundColor: mine ? "rgba(255,255,255,0.22)" : "#0d948822" }]}>
-          <MaterialCommunityIcons color={mine ? "#fff" : "#0d9488"} name={playing ? "pause" : "play"} size={24} />
+          {status === "loading" ? <ActivityIndicator color={accent} size="small" /> : <MaterialCommunityIcons color={status === "error" ? "#dc2626" : accent} name={icon} size={24} />}
         </View>
       </PressableScale>
       <View style={styles.audioBody}>
-        <View style={[styles.audioTrack, { backgroundColor: track }]}>
-          <Animated.View style={[styles.audioFill, { backgroundColor: mine ? "#fff" : "#0d9488" }, fill]} />
+        <View
+          onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
+          onStartShouldSetResponder={() => !!playerRef.current?.isLoaded}
+          onResponderRelease={seek}
+          style={styles.audioHit}
+        >
+          <View style={[styles.audioTrack, { backgroundColor: track }]}>
+            <Animated.View style={[styles.audioFill, { backgroundColor: accent }, fill]} />
+          </View>
         </View>
         <View style={styles.audioMeta}>
           <MaterialCommunityIcons color={fg} name={voice ? "microphone" : "music-note"} size={12} style={{ opacity: 0.7 }} />
-          <Text style={{ color: fg, fontSize: 11, opacity: 0.8 }}>{fmtDuration(playing || pos ? pos : total)}</Text>
+          <Text style={{ color: status === "error" ? "#dc2626" : fg, fontSize: 11, opacity: 0.8 }}>
+            {status === "error" ? "No se pudo reproducir" : fmtDuration(playing || pos ? pos : total)}
+          </Text>
         </View>
       </View>
     </View>
@@ -362,6 +448,7 @@ const styles = StyleSheet.create({
   audio: { alignItems: "center", flexDirection: "row", gap: 10, minWidth: 200, paddingVertical: 2 },
   audioBody: { flex: 1, gap: 6 },
   audioFill: { borderRadius: 3, height: "100%" },
+  audioHit: { justifyContent: "center", paddingVertical: 6 },
   audioMeta: { alignItems: "center", flexDirection: "row", gap: 4 },
   audioTrack: { borderRadius: 3, height: 4, overflow: "hidden" },
   bubble: { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8 },

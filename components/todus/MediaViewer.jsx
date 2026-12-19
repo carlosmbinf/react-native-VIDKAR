@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import React from "react";
-import { ActivityIndicator, Image, Modal, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Image, Modal, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Text } from "react-native-paper";
 import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,10 +17,33 @@ export default function MediaViewer({ item, onClose, title }) {
   const { width, height } = useWindowDimensions();
   const [loading, setLoading] = React.useState(true);
   const [sharing, setSharing] = React.useState(false);
+  const [paused, setPaused] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const [ended, setEnded] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
   const uri = item ? mediaUri(item.mediaKey) : undefined;
   const video = item?.kind === "video";
 
-  React.useEffect(() => setLoading(true), [item?.mediaKey]);
+  React.useEffect(() => {
+    setLoading(true);
+    setPaused(false);
+    setFailed(false);
+    setEnded(false);
+    setAttempt(0);
+  }, [item?.mediaKey]);
+
+  // Tocar el video pausa/reanuda; al terminar o fallar, vuelve a empezar.
+  const onVideoPress = () => {
+    if (failed || ended) {
+      setFailed(false);
+      setEnded(false);
+      setPaused(false);
+      setLoading(true);
+      setAttempt((n) => n + 1);
+      return;
+    }
+    setPaused((v) => !v);
+  };
 
   const share = async () => {
     if (!uri || sharing) return;
@@ -40,21 +63,42 @@ export default function MediaViewer({ item, onClose, title }) {
       <Animated.View entering={FadeIn.duration(180)} style={styles.root}>
         {item && uri ? (
           video ? (
-            <VLCPlayer
-              autoplay
-              onBuffering={() => setLoading(true)}
-              onPlaying={() => setLoading(false)}
-              resizeMode="contain"
-              source={{ uri, initType: 2 }}
-              style={{ width, height }}
-            />
+            <Pressable accessibilityLabel={paused ? "Reproducir" : "Pausar"} onPress={onVideoPress}>
+              <VLCPlayer
+                autoplay
+                key={attempt}
+                onBuffering={() => setLoading(true)}
+                onEnd={() => {
+                  setLoading(false);
+                  setEnded(true);
+                }}
+                onError={() => {
+                  setLoading(false);
+                  setFailed(true);
+                }}
+                onPaused={() => setLoading(false)}
+                onPlaying={() => setLoading(false)}
+                paused={paused}
+                resizeMode="contain"
+                source={{ uri, initType: 2 }}
+                style={{ width, height }}
+              />
+            </Pressable>
           ) : (
             <Animated.View entering={ZoomIn.duration(220)}>
               <Image onLoadEnd={() => setLoading(false)} resizeMode="contain" source={{ uri }} style={{ width, height }} />
             </Animated.View>
           )
         ) : null}
-        {loading ? <ActivityIndicator color="#fff" size="large" style={styles.loader} /> : null}
+        {loading && !failed ? <ActivityIndicator color="#fff" size="large" style={styles.loader} /> : null}
+        {video && !loading && (paused || ended || failed) ? (
+          <View pointerEvents="none" style={styles.center}>
+            <View style={styles.bigBtn}>
+              <MaterialCommunityIcons color="#fff" name={failed || ended ? "reload" : "play"} size={42} />
+            </View>
+            {failed ? <Text style={styles.errorText}>No se pudo reproducir el video. Toca para reintentar</Text> : null}
+          </View>
+        ) : null}
         <View style={[styles.top, { paddingTop: insets.top + 6 }]}>
           <PressableScale accessibilityLabel="Cerrar" onPress={onClose} scaleTo={0.85}>
             <View style={styles.btn}>
@@ -82,6 +126,9 @@ export default function MediaViewer({ item, onClose, title }) {
 }
 
 const styles = StyleSheet.create({
+  bigBtn: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 40, height: 80, justifyContent: "center", width: 80 },
+  center: { alignItems: "center", gap: 12, position: "absolute" },
+  errorText: { color: "#fff", fontSize: 14, paddingHorizontal: 32, textAlign: "center" },
   btn: { alignItems: "center", backgroundColor: "rgba(255,255,255,0.14)", borderRadius: 22, height: 44, justifyContent: "center", width: 44 },
   caption: { backgroundColor: "rgba(0,0,0,0.55)", bottom: 0, left: 0, paddingHorizontal: 18, paddingTop: 12, position: "absolute", right: 0 },
   captionText: { color: "#fff", fontSize: 15 },

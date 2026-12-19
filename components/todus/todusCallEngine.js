@@ -131,8 +131,21 @@ function createPeer(servers, stream) {
     else pendingLocalIce.push(cmd);
   });
   pc.addEventListener("track", (e) => {
-    const remote = e.streams?.[0];
-    if (remote) set({ remoteStream: remote });
+    // El APK oficial hace addTrack(track) SIN stream id (addTracksWithValidationSmartNew),
+    // asi que su SDP lleva "a=msid:- <track>" y aqui `e.streams` llega vacio. El audio
+    // remoto suena solo, pero RTCView necesita un MediaStream: se arma uno con la pista.
+    const track = e.track;
+    if (!track || track.kind !== "video") return;
+    const own = (e.streams || []).find((s) => s.getVideoTracks?.().some((t) => t.id === track.id));
+    let stream = own;
+    if (!stream) {
+      try {
+        stream = new W.MediaStream([track]);
+      } catch {
+        stream = null;
+      }
+    }
+    if (stream) set({ remoteStream: stream });
   });
   pc.addEventListener("connectionstatechange", () => {
     const s = pc?.connectionState;
