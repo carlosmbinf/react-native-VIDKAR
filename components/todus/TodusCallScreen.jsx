@@ -3,7 +3,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { BackHandler, Platform, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { Text } from "react-native-paper";
+import { Text, useTheme } from "react-native-paper";
 import Animated, {
   Easing,
   FadeIn,
@@ -25,6 +25,7 @@ import {
   rejectCall,
   RTCRemoteView,
   RTCView,
+  setBubble,
   setMinimized,
   toggleCamera,
   toggleMic,
@@ -144,15 +145,24 @@ function RingWaves({ size }) {
   );
 }
 
-function RoundButton({ icon, label, onPress, color = "rgba(255,255,255,0.16)", iconColor = "#fff", size = 64, active, delay = 0 }) {
+// tone "dark": sobre video o fondo oscuro (blanco); "light": modo claro sin video (texto oscuro).
+const TONES = {
+  dark: { active: "#fff", activeIcon: "#0f172a", idle: "rgba(255,255,255,0.16)", idleIcon: "#fff", label: "rgba(255,255,255,0.92)" },
+  light: { active: "#0f172a", activeIcon: "#fff", idle: "rgba(15,23,42,0.08)", idleIcon: "#0f172a", label: "#334155" },
+};
+
+function RoundButton({ icon, label, onPress, color, size = 64, active, delay = 0, tone = "dark" }) {
+  const t = TONES[tone];
+  const bg = color || (active ? t.active : t.idle);
+  const fg = color ? "#fff" : active ? t.activeIcon : t.idleIcon;
   return (
     <Animated.View entering={ZoomIn.delay(delay).duration(240)} style={styles.btnWrap}>
       <PressableScale accessibilityLabel={label} onPress={onPress} scaleTo={0.9}>
-        <View style={[styles.round, { backgroundColor: active ? "#fff" : color, borderRadius: size / 2, height: size, width: size }]}>
-          <MaterialCommunityIcons color={active ? "#0f172a" : iconColor} name={icon} size={size * 0.42} />
+        <View style={[styles.round, { backgroundColor: bg, borderRadius: size / 2, height: size, width: size }]}>
+          <MaterialCommunityIcons color={fg} name={icon} size={size * 0.42} />
         </View>
       </PressableScale>
-      {label ? <Text style={styles.btnLabel}>{label}</Text> : null}
+      {label ? <Text style={[styles.btnLabel, { color: t.label }]}>{label}</Text> : null}
     </Animated.View>
   );
 }
@@ -179,6 +189,7 @@ function useCallPeer(call, contacts) {
 // ---- pantalla completa ----------------------------------------------------------------
 
 function FullCall({ call, contacts }) {
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { contact, name } = useCallPeer(call, contacts);
@@ -222,6 +233,10 @@ function FullCall({ call, contacts }) {
   const bigIsLocal = selfPreview || (swapped && hasLocalVideo && hasRemoteVideo);
   const bigIsRemote = !bigIsLocal && hasRemoteVideo;
   const bigIsVideo = bigIsLocal || bigIsRemote;
+  // Sobre video siempre blanco; sin video, la pantalla sigue el tema (modo claro = textos oscuros).
+  const tone = bigIsVideo || theme.dark ? "dark" : "light";
+  const fg = tone === "dark" ? "#fff" : "#0f172a";
+  const fgSoft = tone === "dark" ? "rgba(255,255,255,0.85)" : "#475569";
   const showTile = !compact && call.video && live && !selfPreview;
 
   const status = {
@@ -262,9 +277,9 @@ function FullCall({ call, contacts }) {
   const tileHasVideo = swapped ? hasRemoteVideo : hasLocalVideo;
 
   return (
-    <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(160)} style={styles.overlay}>
-      <StatusBar barStyle="light-content" />
-      <View style={styles.root}>
+    <View style={styles.overlay}>
+      <StatusBar barStyle={tone === "dark" ? "light-content" : "dark-content"} />
+      <View style={[styles.root, tone === "light" && { backgroundColor: "#eef2f9" }]}>
         {/* fondo: video grande o degradado */}
         {bigIsVideo ? (
           <VideoLayer
@@ -275,7 +290,12 @@ function FullCall({ call, contacts }) {
             z={0}
           />
         ) : (
-          <LinearGradient colors={["#042f2e", "#0f766e", "#0b1220"]} end={{ x: 0.8, y: 1 }} start={{ x: 0.2, y: 0 }} style={StyleSheet.absoluteFill} />
+          <LinearGradient
+            colors={tone === "dark" ? ["#042f2e", "#0f766e", "#0b1220"] : ["#dff3ee", "#e8f1f7", "#eef2f9"]}
+            end={{ x: 0.8, y: 1 }}
+            start={{ x: 0.2, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
         )}
         {/* tocar el fondo muestra/oculta los botones */}
         <Pressable accessibilityLabel="Mostrar u ocultar controles" onPress={toggleBars} style={StyleSheet.absoluteFill} />
@@ -287,19 +307,19 @@ function FullCall({ call, contacts }) {
         {!compact ? (
           <Animated.View pointerEvents={showControls ? "box-none" : "none"} style={[styles.topBar, { paddingTop: insets.top + 8 }, barsStyle, topShift]}>
             {canMinimize ? (
-              <Glass intensity={40} radius={22} style={styles.minBtn}>
+              <Glass interactive intensity={40} radius={22} style={styles.minBtn} tint={tone}>
                 <PressableScale accessibilityLabel="Minimizar llamada" onPress={() => setMinimized(true)} scaleTo={0.88} style={styles.minHit}>
-                  <MaterialCommunityIcons color="#fff" name="chevron-down" size={28} />
+                  <MaterialCommunityIcons color={fg} name="chevron-down" size={28} />
                 </PressableScale>
               </Glass>
             ) : (
               <View style={styles.minBtn} />
             )}
             <View style={styles.titleBox}>
-              <Text numberOfLines={1} style={styles.titleName}>{name}</Text>
+              <Text numberOfLines={1} style={[styles.titleName, { color: fg }]}>{name}</Text>
               <View style={styles.statusRow}>
-                <MaterialCommunityIcons color="rgba(255,255,255,0.85)" name="lock-outline" size={12} />
-                <Text style={styles.status}>{status}</Text>
+                <MaterialCommunityIcons color={fgSoft} name="lock-outline" size={12} />
+                <Text style={[styles.status, { color: fgSoft }]}>{status}</Text>
               </View>
             </View>
             <View style={styles.minBtn} />
@@ -315,20 +335,20 @@ function FullCall({ call, contacts }) {
             </Animated.View>
             {call.phase === "incoming" ? (
               <>
-                <Text style={styles.bigName}>{name}</Text>
-                <Text style={styles.bigStatus}>{status}</Text>
+                <Text style={[styles.bigName, { color: fg }]}>{name}</Text>
+                <Text style={[styles.bigStatus, { color: fgSoft }]}>{status}</Text>
               </>
             ) : null}
             {call.phase === "active" && !call.remoteMicOn ? (
-              <View style={styles.badge}>
-                <MaterialCommunityIcons color="#fff" name="microphone-off" size={14} />
-                <Text style={styles.badgeText}>Micrófono desactivado</Text>
+              <View style={[styles.badge, tone === "light" && styles.badgeLight]}>
+                <MaterialCommunityIcons color={fg} name="microphone-off" size={14} />
+                <Text style={[styles.badgeText, { color: fg }]}>Micrófono desactivado</Text>
               </View>
             ) : null}
             {call.video && call.phase === "active" && !call.remoteCamOn ? (
-              <View style={styles.badge}>
-                <MaterialCommunityIcons color="#fff" name="video-off" size={14} />
-                <Text style={styles.badgeText}>Cámara desactivada</Text>
+              <View style={[styles.badge, tone === "light" && styles.badgeLight]}>
+                <MaterialCommunityIcons color={fg} name="video-off" size={14} />
+                <Text style={[styles.badgeText, { color: fg }]}>Cámara desactivada</Text>
               </View>
             ) : null}
           </View>
@@ -358,8 +378,8 @@ function FullCall({ call, contacts }) {
           <Animated.View pointerEvents={showControls ? "box-none" : "none"} style={[styles.bottom, { paddingBottom: insets.bottom + 24 }, barsStyle, bottomShift]}>
             {call.phase === "incoming" ? (
               <View style={styles.incomingRow}>
-                <RoundButton color="#dc2626" delay={60} icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} />
-                <RoundButton color="#16a34a" delay={120} icon={call.video ? "video" : "phone"} label="Contestar" onPress={acceptCall} size={72} />
+                <RoundButton color="#dc2626" delay={60} icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} tone={tone} />
+                <RoundButton color="#16a34a" delay={120} tone={tone} icon={call.video ? "video" : "phone"} label="Contestar" onPress={acceptCall} size={72} />
               </View>
             ) : call.phase === "ended" ? (
               <Animated.View entering={ZoomIn.duration(220)} style={styles.endedPill}>
@@ -367,77 +387,157 @@ function FullCall({ call, contacts }) {
                 <Text style={styles.endedText}>{call.reason || "Llamada finalizada"}</Text>
               </Animated.View>
             ) : (
-              <Glass intensity={45} radius={36} style={styles.controls}>
+              <Glass intensity={45} radius={36} style={styles.controls} tint={tone}>
                 <View style={styles.controlsRow}>
-                  <RoundButton active={!call.micOn} delay={40} icon={call.micOn ? "microphone" : "microphone-off"} label={call.micOn ? "Silenciar" : "Activar"} onPress={toggleMic} size={54} />
-                  <RoundButton active={call.speakerOn} delay={60} icon={call.speakerOn ? "volume-high" : "phone-in-talk"} label="Altavoz" onPress={toggleSpeaker} size={54} />
+                  <RoundButton active={!call.micOn} delay={40} tone={tone} icon={call.micOn ? "microphone" : "microphone-off"} label={call.micOn ? "Silenciar" : "Activar"} onPress={toggleMic} size={54} />
+                  <RoundButton active={call.speakerOn} delay={60} tone={tone} icon={call.speakerOn ? "volume-high" : "phone-in-talk"} label="Altavoz" onPress={toggleSpeaker} size={54} />
                   {call.video ? (
                     <>
-                      <RoundButton active={!call.camOn} delay={80} icon={call.camOn ? "video" : "video-off"} label="Cámara" onPress={toggleCamera} size={54} />
-                      <RoundButton delay={120} icon="camera-flip-outline" label="Girar" onPress={flipCamera} size={54} />
+                      <RoundButton active={!call.camOn} delay={80} tone={tone} icon={call.camOn ? "video" : "video-off"} label="Cámara" onPress={toggleCamera} size={54} />
+                      <RoundButton delay={120} icon="camera-flip-outline" tone={tone} label="Girar" onPress={flipCamera} size={54} />
                     </>
                   ) : null}
-                  <RoundButton color="#dc2626" delay={160} icon="phone-hangup" label="Colgar" onPress={() => hangup()} size={54} />
+                  <RoundButton color="#dc2626" delay={160} icon="phone-hangup" label="Colgar" tone={tone} onPress={() => hangup()} size={54} />
                 </View>
               </Glass>
             )}
           </Animated.View>
         ) : null}
       </View>
-    </Animated.View>
+    </View>
   );
 }
 
 // ---- ventana flotante (llamada minimizada) -------------------------------------------
+//
+// Dos formas, siempre arrastrables a cualquier esquina y siempre con Colgar a mano:
+//  - burbuja: foto, nombre, tiempo, silenciar y colgar. Es la que se ve mientras suena o
+//    conecta, en llamadas de voz o si el usuario la elige. Tocarla vuelve a pantalla completa.
+//  - ventana de video: aparece sola cuando llega el video del otro. Tocarla muestra/oculta
+//    sus botones (ampliar, burbuja y colgar).
+// Los botones son hermanos de la zona de arrastre (no hijos) para que toque y arrastre nunca
+// compitan entre si.
+
+const PILL_W = 262;
+const PILL_W_VIDEO = 304; // con el boton extra de volver a la ventana de video
+const PILL_H = 62;
+const WIN_W = 122;
+const WIN_H = 178;
 
 function MiniCall({ call, contacts }) {
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { contact, name } = useCallPeer(call, contacts);
+  const [controls, setControls] = React.useState(false);
   useTicker(call.phase === "active");
-  const showVideo = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
-  const W = showVideo ? 110 : 188;
-  const H = showVideo ? 160 : 64;
+  const ended = call.phase === "ended";
+  const hasVideo = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+  const showVideo = hasVideo && !call.bubble && !ended;
+  const W = showVideo ? WIN_W : hasVideo ? PILL_W_VIDEO : PILL_W;
+  const H = showVideo ? WIN_H : PILL_H;
+  const tint = theme.dark ? "dark" : "light";
+  const fg = theme.dark ? "#fff" : "#0f172a";
+  const fgSoft = theme.dark ? "rgba(255,255,255,0.78)" : "#475569";
+
+  // Por debajo de las cabeceras de VIDKAR y por encima de la barra inferior.
   const drag = useCornerDrag({
-    bounds: { bottom: height - insets.bottom - 90, left: 10 + insets.left, right: width - 10 - insets.right, top: insets.top + 10 },
+    bounds: { bottom: height - insets.bottom - 84, left: 10 + insets.left, right: width - 10 - insets.right, top: insets.top + 64 },
     height: H,
     initial: { h: "r", v: "t" },
-    onTap: () => setMinimized(false),
+    onTap: () => (showVideo ? setControls((v) => !v) : setMinimized(false)),
     width: W,
   });
-  const ended = call.phase === "ended";
-  const label = ended ? call.reason || "Llamada finalizada" : call.phase === "active" && call.startedAt ? fmtDuration(Date.now() - call.startedAt) : call.phase === "outgoing" ? "Llamando…" : "Conectando…";
+
+  // Los botones de la ventana de video se ocultan solos.
+  React.useEffect(() => {
+    if (!showVideo || !controls) return undefined;
+    const t = setTimeout(() => setControls(false), 3500);
+    return () => clearTimeout(t);
+  }, [showVideo, controls]);
+  React.useEffect(() => {
+    if (!showVideo) setControls(false);
+  }, [showVideo]);
+
+  const label = ended
+    ? call.reason || "Llamada finalizada"
+    : call.phase === "active" && call.startedAt
+      ? fmtDuration(Date.now() - call.startedAt)
+      : call.phase === "outgoing"
+        ? "Llamando…"
+        : "Conectando…";
 
   return (
     <View pointerEvents="box-none" style={styles.overlay}>
-      <GestureDetector gesture={drag.gesture}>
-        <Animated.View collapsable={false} entering={ZoomIn.duration(200)} exiting={FadeOut.duration(140)} style={[styles.mini, { height: H, width: W }, drag.style]}>
-          {showVideo ? (
-            <>
-              <VideoLayer mirror={false} remote stream={call.remoteStream} style={StyleSheet.absoluteFill} z={1} />
-              <LinearGradient colors={["transparent", "rgba(0,0,0,0.65)"]} pointerEvents="none" style={styles.miniShade} />
-              <Text style={styles.miniTime}>{label}</Text>
-            </>
-          ) : (
-            <Glass intensity={55} radius={22} style={StyleSheet.absoluteFill}>
-              <View style={styles.pill}>
-                <PersonAvatar jid={call.peerJid || ""} label={name} size={40} uri={avatarUri(contact)} />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={styles.pillName}>{name}</Text>
-                  <Text numberOfLines={1} style={styles.pillTime}>{label}</Text>
+      <Animated.View entering={FadeIn.duration(160)} pointerEvents="box-none" style={[styles.miniBox, { height: H, width: W }, drag.style]}>
+        <GestureDetector gesture={drag.gesture}>
+          <View collapsable={false} style={[styles.miniBody, showVideo && styles.miniBodyVideo]}>
+            {showVideo ? (
+              <>
+                <VideoLayer mirror={false} remote stream={call.remoteStream} style={StyleSheet.absoluteFill} z={1} />
+                <LinearGradient colors={["rgba(0,0,0,0.35)", "transparent", "rgba(0,0,0,0.6)"]} locations={[0, 0.4, 1]} pointerEvents="none" style={StyleSheet.absoluteFill} />
+                <Text style={styles.miniTime}>{label}</Text>
+              </>
+            ) : (
+              <Glass intensity={60} radius={PILL_H / 2} style={StyleSheet.absoluteFill} tint={tint}>
+                <View style={[styles.pill, ended && { paddingRight: 14 }]}>
+                  <PersonAvatar jid={call.peerJid || ""} label={name} size={42} uri={avatarUri(contact)} />
+                  <View style={styles.pillTexts}>
+                    <Text numberOfLines={1} style={[styles.pillName, { color: fg }]}>{name}</Text>
+                    <Text numberOfLines={1} style={[styles.pillTime, { color: fgSoft }]}>{label}</Text>
+                  </View>
                 </View>
-              </View>
-            </Glass>
-          )}
-          {!ended ? (
-            <PressableScale accessibilityLabel="Colgar" onPress={() => hangup()} scaleTo={0.85} style={showVideo ? styles.miniHangVideo : styles.miniHangPill}>
-              <View style={styles.miniHang}>
-                <MaterialCommunityIcons color="#fff" name="phone-hangup" size={16} />
+              </Glass>
+            )}
+          </View>
+        </GestureDetector>
+
+        {/* botones (hermanos de la zona de arrastre) */}
+        {!ended && !showVideo ? (
+          <View pointerEvents="box-none" style={styles.pillActions}>
+            {hasVideo ? (
+              <PressableScale accessibilityLabel="Ver video" onPress={() => setBubble(false)} scaleTo={0.85}>
+                <View style={[styles.pillBtn, { backgroundColor: theme.dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.08)" }]}>
+                  <MaterialCommunityIcons color={fg} name="video-outline" size={18} />
+                </View>
+              </PressableScale>
+            ) : null}
+            <PressableScale accessibilityLabel={call.micOn ? "Silenciar" : "Activar micrófono"} onPress={toggleMic} scaleTo={0.85}>
+              <View style={[styles.pillBtn, { backgroundColor: !call.micOn ? fg : theme.dark ? "rgba(255,255,255,0.16)" : "rgba(15,23,42,0.08)" }]}>
+                <MaterialCommunityIcons color={!call.micOn ? (theme.dark ? "#0f172a" : "#fff") : fg} name={call.micOn ? "microphone" : "microphone-off"} size={18} />
               </View>
             </PressableScale>
-          ) : null}
-        </Animated.View>
-      </GestureDetector>
+            <PressableScale accessibilityLabel="Colgar" onPress={() => hangup()} scaleTo={0.85}>
+              <View style={[styles.pillBtn, styles.pillHang]}>
+                <MaterialCommunityIcons color="#fff" name="phone-hangup" size={19} />
+              </View>
+            </PressableScale>
+          </View>
+        ) : null}
+        {showVideo && controls ? (
+          <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(120)} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+            <View pointerEvents="box-none" style={styles.winTop}>
+              <PressableScale accessibilityLabel="Ampliar llamada" onPress={() => setMinimized(false)} scaleTo={0.85}>
+                <View style={styles.winBtn}>
+                  <MaterialCommunityIcons color="#fff" name="arrow-expand" size={16} />
+                </View>
+              </PressableScale>
+              <PressableScale accessibilityLabel="Reducir a burbuja" onPress={() => setBubble(true)} scaleTo={0.85}>
+                <View style={styles.winBtn}>
+                  <MaterialCommunityIcons color="#fff" name="arrow-collapse" size={16} />
+                </View>
+              </PressableScale>
+            </View>
+            <View pointerEvents="box-none" style={styles.winBottom}>
+              <PressableScale accessibilityLabel="Colgar" onPress={() => hangup()} scaleTo={0.85}>
+                <View style={[styles.winHang, styles.pillHang]}>
+                  <MaterialCommunityIcons color="#fff" name="phone-hangup" size={22} />
+                </View>
+              </PressableScale>
+            </View>
+          </Animated.View>
+        ) : null}
+      </Animated.View>
     </View>
   );
 }
@@ -453,6 +553,7 @@ export default function TodusCallScreen({ contacts = [] }) {
 const styles = StyleSheet.create({
   avatarArea: { alignItems: "center", left: 0, position: "absolute", right: 0, top: 0 },
   avatarBox: { alignItems: "center", height: 170, justifyContent: "center", width: 170 },
+  badgeLight: { backgroundColor: "rgba(15,23,42,0.08)" },
   badge: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: 12, flexDirection: "row", gap: 6, marginTop: 10, paddingHorizontal: 10, paddingVertical: 4 },
   badgeText: { color: "#fff", fontSize: 12, fontWeight: "600" },
   bigName: { color: "#fff", fontSize: 28, fontWeight: "800", letterSpacing: -0.5, marginTop: 18, paddingHorizontal: 24 },
@@ -466,18 +567,24 @@ const styles = StyleSheet.create({
   endedText: { color: "#fff", fontWeight: "700" },
   incomingRow: { flexDirection: "row", justifyContent: "space-around", width: "80%" },
   micOff: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 14, height: 28, justifyContent: "center", left: 16, position: "absolute", width: 28 },
-  mini: { borderRadius: 22, left: 0, overflow: "hidden", position: "absolute", top: 0 },
-  miniHang: { alignItems: "center", backgroundColor: "#dc2626", borderRadius: 15, height: 30, justifyContent: "center", width: 30 },
-  miniHangPill: { position: "absolute", right: 8, top: 17 },
-  miniHangVideo: { bottom: 6, position: "absolute", right: 6 },
-  miniShade: { bottom: 0, height: 56, left: 0, position: "absolute", right: 0 },
-  miniTime: { bottom: 12, color: "#fff", fontSize: 12, fontVariant: ["tabular-nums"], fontWeight: "700", left: 10, position: "absolute" },
+  miniBody: { borderRadius: PILL_H / 2, flex: 1, overflow: "hidden" },
+  miniBodyVideo: { backgroundColor: "#0f172a", borderColor: "rgba(255,255,255,0.45)", borderRadius: 22, borderWidth: 1.5 },
+  miniBox: { elevation: 8, left: 0, position: "absolute", shadowColor: "#000", shadowOffset: { height: 6, width: 0 }, shadowOpacity: 0.28, shadowRadius: 14, top: 0 },
+  miniTime: { bottom: 52, color: "#fff", fontSize: 12, fontVariant: ["tabular-nums"], fontWeight: "700", left: 10, position: "absolute" },
+  pill: { alignItems: "center", flex: 1, flexDirection: "row", gap: 9, paddingLeft: 10, paddingRight: 96 },
+  pillActions: { alignItems: "center", bottom: 0, flexDirection: "row", gap: 6, justifyContent: "flex-end", paddingRight: 10, position: "absolute", right: 0, top: 0 },
+  pillBtn: { alignItems: "center", borderRadius: 18, height: 36, justifyContent: "center", width: 36 },
+  pillHang: { backgroundColor: "#dc2626" },
+  pillName: { fontSize: 14, fontWeight: "800" },
+  pillTexts: { flex: 1, minWidth: 0 },
+  pillTime: { fontSize: 12, fontVariant: ["tabular-nums"], marginTop: 1 },
+  winBottom: { alignItems: "center", bottom: 8, left: 0, position: "absolute", right: 0 },
+  winBtn: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.5)", borderRadius: 15, height: 30, justifyContent: "center", width: 30 },
+  winHang: { alignItems: "center", borderRadius: 24, height: 48, justifyContent: "center", width: 48 },
+  winTop: { flexDirection: "row", justifyContent: "space-between", left: 6, position: "absolute", right: 6, top: 6 },
   minBtn: { height: 44, width: 44 },
   minHit: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
   overlay: { ...StyleSheet.absoluteFillObject, elevation: 9999, zIndex: 9999 },
-  pill: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, paddingLeft: 12, paddingRight: 48 },
-  pillName: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  pillTime: { color: "rgba(255,255,255,0.85)", fontSize: 12, fontVariant: ["tabular-nums"] },
   root: { backgroundColor: "#020617", flex: 1 },
   round: { alignItems: "center", justifyContent: "center" },
   status: { color: "rgba(255,255,255,0.85)", fontSize: 13, fontVariant: ["tabular-nums"] },

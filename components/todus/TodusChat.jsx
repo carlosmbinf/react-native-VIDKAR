@@ -1,13 +1,14 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
 import { Button, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
 import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getVidkarDropView } from "../../modules/vidkar-drop/src";
-import AppHeader, { useAppHeaderContentInset } from "../Header/AppHeader";
 import ChatComposer from "./ChatComposer";
+import ChatHeader, { useChatHeaderInset } from "./ChatHeader";
 import { ForwardSheet, MessageActionsSheet } from "./ChatSheets";
 import GroupInfoSheet from "./GroupInfoSheet";
 import MediaViewer from "./MediaViewer";
@@ -57,7 +58,7 @@ function ChatWallpaper({ dark }) {
   );
 }
 
-export default function TodusChat({ contact, contacts, conversations, headerColor, myJid, onBack, onOpenProfile, peerJid, room, rooms }) {
+export default function TodusChat({ contact, contacts, conversations, myJid, onBack, onOpenProfile, peerJid, room, rooms }) {
   const theme = useTheme();
   const group = isGroupJid(peerJid);
   const [limit, setLimit] = React.useState(PAGE);
@@ -72,7 +73,19 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
   const [dropping, setDropping] = React.useState(false);
   const sendFilesRef = React.useRef(null);
   const DropView = React.useMemo(() => getVidkarDropView(), []);
-  const headerInset = useAppHeaderContentInset();
+  const headerInset = useChatHeaderInset();
+  const insets = useSafeAreaInsets();
+  // El compositor flota sobre la lista: se mide su alto para dejar ese hueco al final del chat.
+  const [composerH, setComposerH] = React.useState(76);
+  const [kbOpen, setKbOpen] = React.useState(false);
+  React.useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKbOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKbOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const [uploads, setUploads] = React.useState([]);
   const [highlight, setHighlight] = React.useState(null);
   const listRef = React.useRef(null);
@@ -277,31 +290,22 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
   return (
     <Root style={styles.flex} {...rootProps}>
       <ChatWallpaper dark={theme.dark} />
-      <AppHeader
-        actions={
-          group ? (
-            <IconButton icon="information-outline" iconColor="#fff" onPress={() => setInfoOpen(true)} />
-          ) : (
-            <View style={styles.headerActions}>
-              <IconButton accessibilityLabel="Videollamada" icon="video-outline" iconColor="#fff" onPress={() => startCall(peerJid, true)} />
-              <IconButton accessibilityLabel="Llamada de voz" icon="phone-outline" iconColor="#fff" onPress={() => startCall(peerJid, false)} />
-            </View>
-          )
-        }
-        backgroundColor={headerColor}
-        left={
-          <View style={styles.headerLeft}>
-            <IconButton icon="arrow-left" iconColor="#fff" onPress={onBack} />
-            <PressableScale onPress={group ? () => setInfoOpen(true) : onOpenProfile} scaleTo={0.9}>
-              <PersonAvatar group={group} jid={peerJid} label={title} online={online} size={36} uri={avatarUri(group ? room : contact)} />
-            </PressableScale>
-          </View>
-        }
-        subtitle={status}
+      <ChatHeader
+        avatar={avatarUri(group ? room : contact)}
+        group={group}
+        jid={peerJid}
+        onBack={onBack}
+        onInfo={() => setInfoOpen(true)}
+        onPressTitle={group ? () => setInfoOpen(true) : onOpenProfile}
+        onVideo={() => startCall(peerJid, true)}
+        onVoice={() => startCall(peerJid, false)}
+        online={online}
+        status={status}
+        statusActive={!!typingFrom || online}
         title={title}
       />
       {pinnedId ? (
-        <Animated.View entering={FadeIn.duration(200)} style={[styles.pinWrap, { marginTop: headerInset + 4 }]}>
+        <View style={[styles.pinWrap, { top: headerInset }]}>
         <Glass intensity={40} radius={16} tint={theme.dark ? "dark" : "light"} style={styles.pinBar}>
           <PressableScale accessibilityLabel="Ir al mensaje fijado" onPress={() => jumpTo(pinnedId)} scaleTo={0.98} style={styles.pinMain}>
             <MaterialCommunityIcons color="#0d9488" name="pin" size={18} />
@@ -312,9 +316,10 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
           </PressableScale>
           {isAdmin ? <IconButton accessibilityLabel="Desfijar" icon="close" onPress={unpin} size={18} /> : null}
         </Glass>
-        </Animated.View>
+        </View>
       ) : null}
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
+        <View style={[styles.flex, { marginBottom: -composerH }]}>
         <Animated.FlatList
           contentContainerStyle={styles.listContent}
           data={messages}
@@ -328,12 +333,12 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
             </Animated.View>
           }
           ListFooterComponent={
-            <View style={{ paddingTop: pinnedId ? 0 : headerInset }}>
+            <View style={{ paddingTop: headerInset + (pinnedId ? 62 : 6) }}>
               {messages.length >= limit ? <Button compact onPress={() => setLimit((l) => l + PAGE)}>Cargar anteriores</Button> : null}
             </View>
           }
           ListHeaderComponent={
-            <View>
+            <View style={{ paddingBottom: composerH + 8 }}>
               {uploads.map((u) => (
                 <View key={u.id} style={[styles.bubbleRow, styles.mine, { marginTop: 8 }]}>
                   <UploadingBubble kind={u.kind} label={u.label} />
@@ -352,14 +357,21 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
           renderItem={renderMessage}
         />
         {showJump ? (
-          <Animated.View entering={ZoomIn.duration(160)} style={styles.jumpWrap}>
-            <Glass intensity={45} radius={22} tint={theme.dark ? "dark" : "light"} style={styles.jump}>
+          <View style={[styles.jumpWrap, { bottom: composerH + 12 }]}>
+            <Glass interactive intensity={45} radius={22} tint={theme.dark ? "dark" : "light"} style={styles.jump}>
               <PressableScale accessibilityLabel="Ir al último mensaje" onPress={() => listRef.current?.scrollToOffset({ animated: true, offset: 0 })} scaleTo={0.88} style={styles.jumpHit}>
                 <MaterialCommunityIcons color={theme.colors.onSurface} name="chevron-down" size={26} />
               </PressableScale>
             </Glass>
-          </Animated.View>
+          </View>
         ) : null}
+        </View>
+        <View onLayout={(e) => setComposerH(Math.round(e.nativeEvent.layout.height))} style={[styles.dock, { paddingBottom: kbOpen ? 0 : insets.bottom }]}>
+        <LinearGradient
+          colors={theme.dark ? ["rgba(11,18,32,0)", "rgba(11,18,32,0.72)"] : ["rgba(238,242,249,0)", "rgba(238,242,249,0.8)"]}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+        />
         <ChatComposer
           editing={editing}
           sendFilesRef={sendFilesRef}
@@ -375,6 +387,7 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
           peerJid={peerJid}
           replyTo={withPreview(replyTo)}
         />
+        </View>
       </KeyboardAvoidingView>
       <MessageActionsSheet
         message={actionFor}
@@ -407,7 +420,7 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
       </Snackbar>
       {confirmNode}
       {dropping ? (
-        <Animated.View entering={FadeIn.duration(120)} pointerEvents="none" style={styles.dropWrap}>
+        <View pointerEvents="none" style={styles.dropWrap}>
           <Glass intensity={60} radius={22} style={styles.dropBox} tint={theme.dark ? "dark" : "light"}>
             <View style={styles.dropInner}>
               <MaterialCommunityIcons color="#0d9488" name="tray-arrow-down" size={54} />
@@ -415,7 +428,7 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
               <Text numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>a {title}</Text>
             </View>
           </Glass>
-        </Animated.View>
+        </View>
       ) : null}
     </Root>
   );
@@ -431,18 +444,17 @@ const styles = StyleSheet.create({
   halo: { borderRadius: 220, height: 380, position: "absolute", width: 380 },
   jump: { height: 44, width: 44 },
   jumpHit: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
-  jumpWrap: { bottom: 76, position: "absolute", right: 14 },
+  dock: { zIndex: 5 },
+  jumpWrap: { position: "absolute", right: 14 },
   emptyChat: { alignItems: "center", gap: 6, padding: 40, transform: [{ scaleY: -1 }] },
   flex: { flex: 1 },
   groupAvatarSlot: { height: 28, width: 28 },
-  headerActions: { flexDirection: "row" },
-  headerLeft: { alignItems: "center", flexDirection: "row" },
   listContent: { paddingHorizontal: 12, paddingVertical: 8 },
   mine: { justifyContent: "flex-end" },
   notice: { borderRadius: 12, maxWidth: "85%", paddingHorizontal: 12, paddingVertical: 6 },
   noticeWrap: { alignItems: "center", marginVertical: 6 },
   pinBar: { alignItems: "center", flexDirection: "row", paddingLeft: 14 },
-  pinWrap: { marginHorizontal: 10 },
+  pinWrap: { left: 10, position: "absolute", right: 10, zIndex: 20 },
   pinMain: { alignItems: "center", flexDirection: "row", flexGrow: 1, flexShrink: 1, gap: 10, paddingVertical: 8 },
   snack: { borderRadius: 14, marginBottom: 80 },
   theirs: { justifyContent: "flex-start" },

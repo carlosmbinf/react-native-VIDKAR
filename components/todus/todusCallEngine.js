@@ -61,6 +61,7 @@ const IDLE = {
   startedAt: null,
   reason: "",
   minimized: false, // la llamada sigue activa pero la pantalla completa esta oculta
+  bubble: false, // minimizada como burbuja compacta (sin ventana de video)
 };
 
 let state = { ...IDLE };
@@ -317,7 +318,12 @@ export function pauseLocalVideo(paused) {
 /** Oculta/muestra la pantalla de llamada sin colgar (la llamada sigue en curso). */
 export function setMinimized(minimized) {
   if (state.phase === "idle" || state.phase === "ended") return;
-  if (state.minimized !== minimized) set({ minimized });
+  if (state.minimized !== minimized) set({ minimized, bubble: false });
+}
+
+/** Minimizada: burbuja compacta (true) o ventana flotante con el video del otro (false). */
+export function setBubble(bubble) {
+  if (state.minimized && state.bubble !== bubble) set({ bubble });
 }
 
 export function toggleSpeaker() {

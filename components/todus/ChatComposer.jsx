@@ -8,10 +8,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { Platform, TextInput as RNTextInput, StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
-import Animated, { FadeIn, FadeOut, ZoomIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
+import Animated, { ZoomIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 
 import { AttachSheet, StickerSheet } from "./ChatSheets";
-import { Glass } from "./TodusGlass";
+import { Glass, hasLiquidGlass } from "./TodusGlass";
 import { PersonAvatar, PressableScale, TODUS_GRADIENT, tap } from "./TodusUi";
 import { avatarColor } from "./todusFormat";
 import { avatarUri } from "./todusAvatar";
@@ -225,10 +225,16 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
 
   const hasText = !!text.trim();
   const context = editing || replyTo;
+  const glassy = hasLiquidGlass();
+  const sendIcon = (
+    <Animated.View entering={ZoomIn.duration(160)} key={recording ? "r" : hasText || editing ? "s" : "m"}>
+      <MaterialCommunityIcons color="#fff" name={recording || hasText || editing ? (editing ? "check" : "send") : "microphone"} size={21} />
+    </Animated.View>
+  );
   return (
     <View>
       {suggestions.length ? (
-        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={styles.suggest}>
+        <View style={styles.suggest}>
           <Glass intensity={55} radius={16} tint={theme.dark ? "dark" : "light"}>
           {suggestions.map((m) => (
             <PressableScale key={m.jid} onPress={() => pickMention(m)} scaleTo={0.98}>
@@ -239,10 +245,10 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
             </PressableScale>
           ))}
           </Glass>
-        </Animated.View>
+        </View>
       ) : null}
       {context ? (
-        <Animated.View entering={ZoomIn.duration(180)} style={styles.context}>
+        <View style={styles.context}>
           <Glass intensity={55} radius={16} style={styles.contextGlass} tint={theme.dark ? "dark" : "light"}>
           <MaterialCommunityIcons color="#0d9488" name={editing ? "pencil-outline" : "reply-outline"} size={20} />
           <View style={[styles.contextBar, { borderLeftColor: editing ? "#0d9488" : avatarColor(context.senderJid) }]}>
@@ -262,11 +268,11 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
             <MaterialCommunityIcons color={theme.colors.onSurfaceVariant} name="close" size={20} />
           </PressableScale>
           </Glass>
-        </Animated.View>
+        </View>
       ) : null}
-      <Animated.View entering={ZoomIn.duration(260)} style={styles.wrap}>
+      <View style={styles.wrap}>
         {recording ? (
-          <Animated.View entering={FadeIn.duration(150)} style={styles.grow}>
+          <View style={styles.grow}>
           <Glass intensity={55} radius={24} style={styles.recBar} tint={theme.dark ? "dark" : "light"}>
             <PressableScale accessibilityLabel="Descartar nota de voz" onPress={() => stopRecording(false)} scaleTo={0.85}>
               <MaterialCommunityIcons color="#dc2626" name="delete-outline" size={24} />
@@ -275,7 +281,7 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
             <Text style={{ color: theme.colors.onSurface, fontVariant: ["tabular-nums"], fontWeight: "700" }}>{fmtDuration((recState.durationMillis || 0) / 1000)}</Text>
             <Text style={{ color: theme.colors.onSurfaceVariant, flex: 1, fontSize: 12 }}>Grabando nota de voz…</Text>
           </Glass>
-          </Animated.View>
+          </View>
         ) : (
           <Glass intensity={55} radius={24} style={styles.grow} tint={theme.dark ? "dark" : "light"}>
           <View style={styles.composer}>
@@ -311,13 +317,17 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
           }}
           scaleTo={0.88}
         >
-          <LinearGradient colors={TODUS_GRADIENT} style={[styles.send, sending && { opacity: 0.6 }]}>
-            <Animated.View entering={ZoomIn.duration(160)} key={recording ? "r" : hasText || editing ? "s" : "m"}>
-              <MaterialCommunityIcons color="#fff" name={recording || hasText || editing ? (editing ? "check" : "send") : "microphone"} size={21} />
-            </Animated.View>
-          </LinearGradient>
+          {glassy ? (
+            <Glass interactive radius={23} style={[styles.send, sending && { opacity: 0.6 }]} tint="dark" tintColor="rgba(13,148,136,0.85)">
+              <View style={styles.sendIn}>{sendIcon}</View>
+            </Glass>
+          ) : (
+            <LinearGradient colors={TODUS_GRADIENT} style={[styles.send, sending && { opacity: 0.6 }]}>
+              {sendIcon}
+            </LinearGradient>
+          )}
         </PressableScale>
-      </Animated.View>
+      </View>
       <AttachSheet onClose={() => setSheet(null)} onPick={onPick} visible={sheet === "attach"} />
       <StickerSheet
         onClose={() => setSheet(null)}
@@ -341,6 +351,7 @@ const styles = StyleSheet.create({
   recBar: { alignItems: "center", flexDirection: "row", gap: 10, minHeight: 46, paddingHorizontal: 14 },
   recDot: { backgroundColor: "#dc2626", borderRadius: 5, height: 10, width: 10 },
   send: { alignItems: "center", borderRadius: 23, height: 46, justifyContent: "center", width: 46 },
+  sendIn: { alignItems: "center", height: 46, justifyContent: "center", width: 46 },
   suggest: { marginHorizontal: 10, marginTop: 4 },
   suggestRow: { alignItems: "center", flexDirection: "row", gap: 10, paddingHorizontal: 12, paddingVertical: 6 },
   wrap: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingBottom: 10, paddingHorizontal: 10, paddingTop: 4 },
