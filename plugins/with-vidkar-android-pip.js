@@ -6,7 +6,7 @@ const PIP_METHODS = `  override fun onUserLeaveHint() {
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && expo.modules.vidkarpip.VidkarPipState.isPlayerActive() && !isInPictureInPictureMode) {
       val params = android.app.PictureInPictureParams.Builder()
-        .setAspectRatio(android.util.Rational(16, 9))
+        .setAspectRatio(android.util.Rational(expo.modules.vidkarpip.VidkarPipState.aspectWidth(), expo.modules.vidkarpip.VidkarPipState.aspectHeight()))
         .build()
 
       enterPictureInPictureMode(params)
@@ -73,7 +73,7 @@ const withAndroidPipMainActivity = (config) =>
         "\n  /**\n    * Align the back button behavior with Android S",
         `\n${PIP_METHODS}\n\n  /**\n    * Align the back button behavior with Android S`
       );
-    } else if (!contents.includes("expo.modules.vidkarpip.VidkarPipState.isPlayerActive()")) {
+    } else if (!contents.includes("expo.modules.vidkarpip.VidkarPipState.isPlayerActive()") || !contents.includes("VidkarPipState.aspectWidth()")) {
       contents = contents.replace(
         /\n  override fun onUserLeaveHint\(\)[\s\S]*?\n  override fun onPictureInPictureModeChanged\([\s\S]*?\n  }\n/,
         `\n${PIP_METHODS}\n`

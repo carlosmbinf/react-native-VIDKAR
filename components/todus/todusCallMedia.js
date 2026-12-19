@@ -3,9 +3,10 @@
 // Reacciona a los cambios de fase del motor (callStore); no decide nada de la llamada.
 import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { Vibration } from "react-native";
+import { AppState, Platform, Vibration } from "react-native";
 
-import { callStore } from "./todusCallEngine";
+import { getNativePipStatus, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
+import { callStore, pauseLocalVideo } from "./todusCallEngine";
 
 const RING = require("../../assets/sounds/todus_ring.wav");
 const RINGBACK = require("../../assets/sounds/todus_ringback.wav");
@@ -14,8 +15,10 @@ const LIVE = new Set(["incoming", "outgoing", "connecting", "active"]);
 
 let player = null;
 let tone = null;
-let last = { phase: "idle", speakerOn: null };
+let last = { phase: "idle", speakerOn: null, video: false };
 let awake = false;
+let pipOn = false;
+let serviceOn = false;
 
 const releaseAwake = () => {
   try {
@@ -79,6 +82,25 @@ function apply(s) {
     route(s.speakerOn);
   }
 
+  // Android: con una videollamada a pantalla completa, salir de la app abre Picture in
+  // Picture (VidkarPip). Minimizada o de voz no: sigue el audio sin ventana flotante.
+  const wantPip = Boolean(s.video && !s.minimized && (s.phase === "connecting" || s.phase === "active"));
+  if (wantPip !== pipOn) {
+    pipOn = wantPip;
+    // Videollamada = ventana vertical 9:16 (no el 16:9 de un reproductor).
+    setNativePipPlayerActive(wantPip, { width: 9, height: 16 }).catch(() => {});
+  }
+
+  // Android: servicio en primer plano mientras dura la llamada (mic y camara fuera de la app).
+  const wantService = Platform.OS === "android" && (s.phase === "connecting" || s.phase === "active" || s.phase === "outgoing");
+  if (wantService && (!serviceOn || s.video !== last.video)) {
+    serviceOn = true;
+    startNativeCallService("Llamada de Todus", s.phase === "active" ? "Llamada en curso · toca para volver" : "Conectando…", s.video).catch(() => {});
+  } else if (!wantService && serviceOn) {
+    serviceOn = false;
+    stopNativeCallService().catch(() => {});
+  }
+
   const live = LIVE.has(s.phase);
   if (live && !awake) {
     awake = true;
@@ -93,16 +115,42 @@ function apply(s) {
     setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldRouteThroughEarpiece: false }).catch(() => {});
   }
 
-  last = { phase: s.phase, speakerOn: s.speakerOn };
+  last = { phase: s.phase, speakerOn: s.speakerOn, video: s.video };
 }
 
 /** Activa los efectos; devuelve la funcion para desactivarlos. */
 export function startCallMedia() {
   const unsubscribe = callStore.subscribe(() => apply(callStore.getSnapshot()));
+
+  // La camara no se puede capturar con la app en segundo plano: se pausa y se reanuda al volver.
+  // En Android la ventana PiP sigue visible, asi que alli la camara sigue activa.
+  let bgTimer = null;
+  const appSub = AppState.addEventListener("change", (next) => {
+    clearTimeout(bgTimer);
+    if (next === "active") return pauseLocalVideo(false);
+    if (next !== "background") return undefined;
+    bgTimer = setTimeout(async () => {
+      if (Platform.OS === "android" && (await getNativePipStatus()).inPictureInPicture) return;
+      pauseLocalVideo(true);
+    }, 400);
+    return undefined;
+  });
+
   return () => {
     unsubscribe();
+    appSub.remove();
+    clearTimeout(bgTimer);
+    pauseLocalVideo(false);
+    if (serviceOn) {
+      serviceOn = false;
+      stopNativeCallService().catch(() => {});
+    }
     stopTone();
     Vibration.cancel();
+    if (pipOn) {
+      pipOn = false;
+      setNativePipPlayerActive(false).catch(() => {});
+    }
     if (awake) {
       awake = false;
       releaseAwake();

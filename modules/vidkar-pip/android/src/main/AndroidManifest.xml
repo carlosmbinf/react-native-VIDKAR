@@ -1,1 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application>
+    <!-- Mantiene vivos el microfono y la camara de una llamada de Todus al salir de la app
+         (Android 11+ corta el audio de una app en segundo plano si no hay un servicio en
+         primer plano; en Android 14+ debe declarar su tipo). -->
+    <service
+      android:name="expo.modules.vidkarpip.VidkarCallService"
+      android:exported="false"
+      android:foregroundServiceType="microphone|camera" />
+  </application>
+</manifest>

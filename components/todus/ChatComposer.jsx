@@ -11,6 +11,7 @@ import { Text, useTheme } from "react-native-paper";
 import Animated, { FadeIn, FadeOut, ZoomIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 
 import { AttachSheet, StickerSheet } from "./ChatSheets";
+import { Glass } from "./TodusGlass";
 import { PersonAvatar, PressableScale, TODUS_GRADIENT, tap } from "./TodusUi";
 import { avatarColor } from "./todusFormat";
 import { avatarUri } from "./todusAvatar";
@@ -32,7 +33,7 @@ function RecordingDot() {
  * Compositor del chat de Todus. Gestiona texto (con menciones en grupos), respuesta,
  * edicion, adjuntos, stickers, notas de voz y el aviso "escribiendo…".
  */
-export default function ChatComposer({ peerJid, group, members, nameOf, replyTo, editing, onCancelContext, onUploading, onError }) {
+export default function ChatComposer({ peerJid, group, members, nameOf, replyTo, editing, onCancelContext, onUploading, onError, sendFilesRef }) {
   const theme = useTheme();
   const [text, setText] = React.useState("");
   const [sending, setSending] = React.useState(false);
@@ -144,6 +145,15 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
     }
   };
 
+  // Archivos soltados desde otras apps (zona nativa del chat): se envian uno a uno.
+  const sendDropped = async (files) => {
+    for (const f of files || []) {
+      const kind = kindForMime(f.mimeType, f.name);
+      await upload(kind, f.uri, { name: f.name });
+    }
+  };
+  if (sendFilesRef) sendFilesRef.current = sendDropped;
+
   const onPick = async (key) => {
     try {
       if (key === "gallery") {
@@ -155,10 +165,11 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
         const res = await ImagePicker.launchCameraAsync({ mediaTypes: ["images", "videos"], quality: 0.85 });
         if (!res.canceled) await fromAssets(res.assets);
       } else if (key === "document" || key === "audio") {
-        const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false, type: key === "audio" ? "audio/*" : "*/*" });
+        const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true, type: key === "audio" ? "audio/*" : "*/*" });
         if (!res.canceled) {
-          const f = res.assets[0];
-          await upload(key === "audio" ? "audio" : kindForMime(f.mimeType, f.name) === "image" ? "image" : "file", f.uri, { name: f.name });
+          for (const f of res.assets.slice(0, 10)) {
+            await upload(key === "audio" ? "audio" : kindForMime(f.mimeType, f.name) === "image" ? "image" : "file", f.uri, { name: f.name });
+          }
         }
       } else if (key === "location") {
         const perm = await Location.requestForegroundPermissionsAsync();
@@ -217,7 +228,8 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
   return (
     <View>
       {suggestions.length ? (
-        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={[styles.suggest, { backgroundColor: theme.colors.elevation.level2 }]}>
+        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={styles.suggest}>
+          <Glass intensity={55} radius={16} tint={theme.dark ? "dark" : "light"}>
           {suggestions.map((m) => (
             <PressableScale key={m.jid} onPress={() => pickMention(m)} scaleTo={0.98}>
               <View style={styles.suggestRow}>
@@ -226,10 +238,12 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
               </View>
             </PressableScale>
           ))}
+          </Glass>
         </Animated.View>
       ) : null}
       {context ? (
-        <Animated.View entering={ZoomIn.duration(180)} style={[styles.context, { backgroundColor: theme.colors.elevation.level2 }]}>
+        <Animated.View entering={ZoomIn.duration(180)} style={styles.context}>
+          <Glass intensity={55} radius={16} style={styles.contextGlass} tint={theme.dark ? "dark" : "light"}>
           <MaterialCommunityIcons color="#0d9488" name={editing ? "pencil-outline" : "reply-outline"} size={20} />
           <View style={[styles.contextBar, { borderLeftColor: editing ? "#0d9488" : avatarColor(context.senderJid) }]}>
             <Text style={{ color: "#0d9488", fontSize: 12, fontWeight: "800" }}>
@@ -247,20 +261,24 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
           >
             <MaterialCommunityIcons color={theme.colors.onSurfaceVariant} name="close" size={20} />
           </PressableScale>
+          </Glass>
         </Animated.View>
       ) : null}
       <Animated.View entering={ZoomIn.duration(260)} style={styles.wrap}>
         {recording ? (
-          <Animated.View entering={FadeIn.duration(150)} style={[styles.recBar, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <Animated.View entering={FadeIn.duration(150)} style={styles.grow}>
+          <Glass intensity={55} radius={24} style={styles.recBar} tint={theme.dark ? "dark" : "light"}>
             <PressableScale accessibilityLabel="Descartar nota de voz" onPress={() => stopRecording(false)} scaleTo={0.85}>
               <MaterialCommunityIcons color="#dc2626" name="delete-outline" size={24} />
             </PressableScale>
             <RecordingDot />
             <Text style={{ color: theme.colors.onSurface, fontVariant: ["tabular-nums"], fontWeight: "700" }}>{fmtDuration((recState.durationMillis || 0) / 1000)}</Text>
             <Text style={{ color: theme.colors.onSurfaceVariant, flex: 1, fontSize: 12 }}>Grabando nota de voz…</Text>
+          </Glass>
           </Animated.View>
         ) : (
-          <View style={[styles.composer, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <Glass intensity={55} radius={24} style={styles.grow} tint={theme.dark ? "dark" : "light"}>
+          <View style={styles.composer}>
             {!editing ? (
               <PressableScale accessibilityLabel="Adjuntar" onPress={() => setSheet("attach")} scaleTo={0.85}>
                 <MaterialCommunityIcons color={theme.colors.onSurfaceVariant} name="paperclip" size={22} style={styles.attachIcon} />
@@ -275,7 +293,13 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
               style={[styles.input, { color: theme.colors.onSurface }]}
               value={text}
             />
+            {!editing && !hasText ? (
+              <PressableScale accessibilityLabel="Cámara" onPress={() => onPick("camera")} scaleTo={0.85}>
+                <MaterialCommunityIcons color={theme.colors.onSurfaceVariant} name="camera-outline" size={23} style={styles.camIcon} />
+              </PressableScale>
+            ) : null}
           </View>
+          </Glass>
         )}
         <PressableScale
           accessibilityLabel={recording ? "Enviar nota de voz" : hasText || editing ? "Enviar" : "Grabar nota de voz"}
@@ -307,14 +331,17 @@ export default function ChatComposer({ peerJid, group, members, nameOf, replyTo,
 
 const styles = StyleSheet.create({
   attachIcon: { marginRight: 6 },
-  composer: { alignItems: "center", borderRadius: 24, flex: 1, flexDirection: "row", minHeight: 46, paddingHorizontal: 12 },
-  context: { alignItems: "center", borderRadius: 16, flexDirection: "row", gap: 10, marginHorizontal: 10, marginTop: 4, paddingHorizontal: 12, paddingVertical: 8 },
+  camIcon: { marginLeft: 6 },
+  composer: { alignItems: "center", flexDirection: "row", minHeight: 46, paddingHorizontal: 12 },
+  context: { marginHorizontal: 10, marginTop: 4 },
+  contextGlass: { alignItems: "center", flexDirection: "row", gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  grow: { flex: 1 },
   contextBar: { borderLeftWidth: 3, flex: 1, paddingLeft: 8 },
   input: { flex: 1, fontSize: 16, maxHeight: 120, paddingVertical: Platform.OS === "ios" ? 10 : 6 },
-  recBar: { alignItems: "center", borderRadius: 24, flex: 1, flexDirection: "row", gap: 10, minHeight: 46, paddingHorizontal: 14 },
+  recBar: { alignItems: "center", flexDirection: "row", gap: 10, minHeight: 46, paddingHorizontal: 14 },
   recDot: { backgroundColor: "#dc2626", borderRadius: 5, height: 10, width: 10 },
   send: { alignItems: "center", borderRadius: 23, height: 46, justifyContent: "center", width: 46 },
-  suggest: { borderRadius: 16, marginHorizontal: 10, marginTop: 4, paddingVertical: 4 },
+  suggest: { marginHorizontal: 10, marginTop: 4 },
   suggestRow: { alignItems: "center", flexDirection: "row", gap: 10, paddingHorizontal: 12, paddingVertical: 6 },
   wrap: { alignItems: "flex-end", flexDirection: "row", gap: 8, paddingBottom: 10, paddingHorizontal: 10, paddingTop: 4 },
 });

@@ -782,7 +782,7 @@ export function ChannelView({ chJid, onBack, headerColor, myJid, contacts }) {
       </KeyboardAvoidingView>
       <PubActionsSheet channel={channel} myJid={myJid} onClose={() => setActionFor(null)} onEdit={setEditing} onError={setError} pub={actionFor} />
       <ChannelInfoSheet channel={channel} contacts={contacts} myJid={myJid} onClose={() => setInfoOpen(false)} onLeft={onBack} visible={infoOpen} />
-      <MediaViewer item={viewing} onClose={() => setViewing(null)} title={channel?.name} />
+      <MediaViewer index={0} items={viewing ? [viewing] : undefined} onClose={() => setViewing(null)} titleOf={() => channel?.name || ""} />
       <Snackbar duration={4000} onDismiss={() => setError("")} style={styles.snack} visible={!!error}>
         {error}
       </Snackbar>

@@ -12,6 +12,8 @@
 //   ambos     -> CONFIG CAMERA_<bool> | MIC_<bool>
 //   ambos     -> END | REJECT
 // El CALL viaja como mensaje tcall y el CHECKING_REQUEST/RESPONSE lo resuelve el servidor.
+import { Platform } from "react-native";
+
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
 // react-native-webrtc se carga en la primera llamada, no al abrir la app: este motor se
@@ -30,6 +32,13 @@ function loadW() {
 
 export const webrtcAvailable = () => Boolean(loadW()?.RTCPeerConnection);
 export const RTCView = () => loadW()?.RTCView || null;
+// Video remoto: en iOS usa RTCPIPView (Picture in Picture nativo al salir de la app); en
+// builds sin esa version del modulo, o en Android, cae a RTCView normal.
+export const RTCRemoteView = () => {
+  const lib = loadW();
+  if (!lib) return null;
+  return Platform.OS === "ios" && lib.RTCPIPView ? lib.RTCPIPView : lib.RTCView || null;
+};
 
 const QUALITY = 2; // CallQuality por defecto del APK (send/receive = 2)
 const RING_TIMEOUT_MS = 45 * 1000;
@@ -51,6 +60,7 @@ const IDLE = {
   remoteStream: null,
   startedAt: null,
   reason: "",
+  minimized: false, // la llamada sigue activa pero la pantalla completa esta oculta
 };
 
 let state = { ...IDLE };
@@ -288,6 +298,28 @@ export function toggleCamera() {
   send(`CONFIG CAMERA_${on}`);
 }
 
+let camPaused = false;
+/**
+ * iOS y Android cortan la camara de una app que sale de primer plano (salvo en PiP): se
+ * pausa el video local y se avisa al otro lado con el mismo CONFIG que el boton de camara,
+ * para que el toDus oficial muestre "camara apagada" en vez de un cuadro congelado.
+ */
+export function pauseLocalVideo(paused) {
+  if (camPaused === paused) return;
+  camPaused = paused;
+  if (!state.video || !state.camOn || (state.phase !== "connecting" && state.phase !== "active")) return;
+  state.localStream?.getVideoTracks().forEach((t) => {
+    t.enabled = !paused;
+  });
+  send(`CONFIG CAMERA_${!paused}`);
+}
+
+/** Oculta/muestra la pantalla de llamada sin colgar (la llamada sigue en curso). */
+export function setMinimized(minimized) {
+  if (state.phase === "idle" || state.phase === "ended") return;
+  if (state.minimized !== minimized) set({ minimized });
+}
+
 export function toggleSpeaker() {
   set({ speakerOn: !state.speakerOn });
 }
@@ -327,7 +359,7 @@ async function handleSignal(sig) {
     const video = payload.split(" ")[1] === "1";
     // El receptor usa su propio callId (CallState del APK); el del llamante solo sirve
     // para CHECKING_REQUEST, que ya hizo el servidor antes de reenviar el CALL.
-    set({ ...IDLE, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), camOn: video, speakerOn: video });
+    set({ ...IDLE, minimized: false, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), camOn: video, speakerOn: video });
     // Reenviada al abrir la app desde el push: ya llevaba `ringingFor` segundos sonando.
     const left = RING_TIMEOUT_MS - Math.max(0, Number(sig.ringingFor) || 0) * 1000;
     if (left <= 0) {

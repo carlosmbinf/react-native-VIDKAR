@@ -1,10 +1,12 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
 import { Button, IconButton, Snackbar, Text, useTheme } from "react-native-paper";
 import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 
-import AppHeader from "../Header/AppHeader";
+import { getVidkarDropView } from "../../modules/vidkar-drop/src";
+import AppHeader, { useAppHeaderContentInset } from "../Header/AppHeader";
 import ChatComposer from "./ChatComposer";
 import { ForwardSheet, MessageActionsSheet } from "./ChatSheets";
 import GroupInfoSheet from "./GroupInfoSheet";
@@ -12,6 +14,7 @@ import MediaViewer from "./MediaViewer";
 import MessageBubble, { UploadingBubble } from "./MessageBubble";
 import { startCall } from "./todusCallEngine";
 import { avatarUri } from "./todusAvatar";
+import { Glass } from "./TodusGlass";
 import { useConfirmSheet } from "./TodusSheets";
 import { PersonAvatar, PressableScale, TypingBubble } from "./TodusUi";
 import { fmtDayLabel, fmtLastSeen, isOnline, peerLabel, presenceLabel, sameDay } from "./todusFormat";
@@ -41,6 +44,19 @@ function useLastSeen(jid, enabled) {
   return info;
 }
 
+// Fondo del chat: degradado suave con halos de color (el cristal de la cabecera y del
+// compositor lo desenfoca al pasar por debajo).
+function ChatWallpaper({ dark }) {
+  const colors = dark ? ["#06201f", "#0a1a1f", "#0b1220"] : ["#dff3ee", "#e8f1f7", "#eef2f9"];
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <LinearGradient colors={colors} end={{ x: 0.8, y: 1 }} start={{ x: 0.1, y: 0 }} style={StyleSheet.absoluteFill} />
+      <View style={[styles.halo, { backgroundColor: dark ? "rgba(20,184,166,0.16)" : "rgba(20,184,166,0.20)", right: -90, top: 120 }]} />
+      <View style={[styles.halo, { backgroundColor: dark ? "rgba(59,130,246,0.12)" : "rgba(59,130,246,0.14)", bottom: 140, left: -120 }]} />
+    </View>
+  );
+}
+
 export default function TodusChat({ contact, contacts, conversations, headerColor, myJid, onBack, onOpenProfile, peerJid, room, rooms }) {
   const theme = useTheme();
   const group = isGroupJid(peerJid);
@@ -51,7 +67,12 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
   const [forwarding, setForwarding] = React.useState(null);
   const [replyTo, setReplyTo] = React.useState(null);
   const [editing, setEditing] = React.useState(null);
-  const [viewing, setViewing] = React.useState(null);
+  const [viewing, setViewing] = React.useState(null); // { items, index } de la galeria abierta
+  const [showJump, setShowJump] = React.useState(false);
+  const [dropping, setDropping] = React.useState(false);
+  const sendFilesRef = React.useRef(null);
+  const DropView = React.useMemo(() => getVidkarDropView(), []);
+  const headerInset = useAppHeaderContentInset();
   const [uploads, setUploads] = React.useState([]);
   const [highlight, setHighlight] = React.useState(null);
   const listRef = React.useRef(null);
@@ -156,6 +177,27 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
       title: "Desfijar mensaje",
     });
 
+  // Galeria del chat (fotos, GIF y videos en orden cronologico) para pasar de uno a otro.
+  const openMedia = (item) => {
+    const items = messages.filter((m) => !m.deleted && m.mediaKey && ["image", "gif", "video"].includes(m.kind)).reverse();
+    const index = Math.max(0, items.findIndex((m) => m._id === item._id));
+    setViewing({ index, items: items.length ? items : [item] });
+  };
+
+  // Archivos soltados sobre el chat (desde Fotos, Archivos u otra app): se confirma y se envian.
+  const onDropped = (event) => {
+    const files = event?.nativeEvent?.files || [];
+    if (!files.length) return;
+    const names = files.slice(0, 4).map((f) => f.name).join(", ") + (files.length > 4 ? `… (+${files.length - 4})` : "");
+    confirm({
+      confirmLabel: "Enviar",
+      icon: "send-outline",
+      message: `${names}`,
+      onConfirm: () => sendFilesRef.current?.(files),
+      title: files.length === 1 ? `Enviar archivo a ${title}` : `Enviar ${files.length} archivos a ${title}`,
+    });
+  };
+
   const withPreview = (m) => (m ? { ...m, lastPreview: m.body || PREVIEW[m.kind] || "" } : m);
 
   const renderMessage = ({ item, index }) => {
@@ -173,9 +215,9 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
         <View>
           {newDay ? (
             <View style={styles.dayWrap}>
-              <View style={[styles.dayChip, { backgroundColor: theme.dark ? "rgba(148,163,184,0.18)" : "rgba(15,118,110,0.10)" }]}>
-                <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 11, fontWeight: "700" }}>{fmtDayLabel(item.timestamp)}</Text>
-              </View>
+              <Glass intensity={30} radius={12} tint={theme.dark ? "dark" : "light"}>
+                <Text style={[styles.dayText, { color: theme.colors.onSurfaceVariant }]}>{fmtDayLabel(item.timestamp)}</Text>
+              </Glass>
             </View>
           ) : null}
           <Animated.View entering={fresh ? FadeIn.duration(220) : undefined} style={styles.noticeWrap}>
@@ -191,9 +233,9 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
       <View>
         {newDay ? (
           <View style={styles.dayWrap}>
-            <View style={[styles.dayChip, { backgroundColor: theme.dark ? "rgba(148,163,184,0.18)" : "rgba(15,118,110,0.10)" }]}>
-              <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 11, fontWeight: "700" }}>{fmtDayLabel(item.timestamp)}</Text>
-            </View>
+            <Glass intensity={30} radius={12} tint={theme.dark ? "dark" : "light"}>
+              <Text style={[styles.dayText, { color: theme.colors.onSurfaceVariant }]}>{fmtDayLabel(item.timestamp)}</Text>
+            </Glass>
           </View>
         ) : null}
         <Animated.View
@@ -212,7 +254,7 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
             mine={mine}
             nameOf={nameOf}
             onLongPress={(m) => setActionFor(m)}
-            onOpenMedia={setViewing}
+            onOpenMedia={openMedia}
             onPressReply={jumpTo}
             senderName={nameOf(item.senderJid)}
             showName={showName}
@@ -222,8 +264,19 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
     );
   };
 
+  const Root = DropView || View;
+  const rootProps = DropView
+    ? {
+        enabled: !editing,
+        onDragStateChange: (e) => setDropping(!!e?.nativeEvent?.active),
+        onDropError: (e) => setError(e?.nativeEvent?.message || "No se pudo leer el archivo soltado"),
+        onFilesDropped: onDropped,
+      }
+    : null;
+
   return (
-    <View style={styles.flex}>
+    <Root style={styles.flex} {...rootProps}>
+      <ChatWallpaper dark={theme.dark} />
       <AppHeader
         actions={
           group ? (
@@ -248,7 +301,8 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
         title={title}
       />
       {pinnedId ? (
-        <Animated.View entering={FadeIn.duration(200)} style={[styles.pinBar, { backgroundColor: theme.colors.elevation?.level2 || theme.colors.surface, borderBottomColor: theme.colors.outlineVariant }]}>
+        <Animated.View entering={FadeIn.duration(200)} style={[styles.pinWrap, { marginTop: headerInset + 4 }]}>
+        <Glass intensity={40} radius={16} tint={theme.dark ? "dark" : "light"} style={styles.pinBar}>
           <PressableScale accessibilityLabel="Ir al mensaje fijado" onPress={() => jumpTo(pinnedId)} scaleTo={0.98} style={styles.pinMain}>
             <MaterialCommunityIcons color="#0d9488" name="pin" size={18} />
             <View style={styles.flex}>
@@ -257,6 +311,7 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
             </View>
           </PressableScale>
           {isAdmin ? <IconButton accessibilityLabel="Desfijar" icon="close" onPress={unpin} size={18} /> : null}
+        </Glass>
         </Animated.View>
       ) : null}
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
@@ -272,7 +327,11 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
               <Text style={{ color: theme.colors.onSurfaceVariant }}>Escribe el primer mensaje</Text>
             </Animated.View>
           }
-          ListFooterComponent={messages.length >= limit ? <Button compact onPress={() => setLimit((l) => l + PAGE)}>Cargar anteriores</Button> : null}
+          ListFooterComponent={
+            <View style={{ paddingTop: pinnedId ? 0 : headerInset }}>
+              {messages.length >= limit ? <Button compact onPress={() => setLimit((l) => l + PAGE)}>Cargar anteriores</Button> : null}
+            </View>
+          }
           ListHeaderComponent={
             <View>
               {uploads.map((u) => (
@@ -283,12 +342,27 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
               {typingFrom ? <TypingBubble name={group ? nameOf(typingFrom).split(" ")[0] : undefined} /> : null}
             </View>
           }
+          onScroll={(e) => {
+            const far = e.nativeEvent.contentOffset.y > 420;
+            setShowJump((v) => (v === far ? v : far));
+          }}
           onScrollToIndexFailed={() => {}}
+          scrollEventThrottle={64}
           ref={listRef}
           renderItem={renderMessage}
         />
+        {showJump ? (
+          <Animated.View entering={ZoomIn.duration(160)} style={styles.jumpWrap}>
+            <Glass intensity={45} radius={22} tint={theme.dark ? "dark" : "light"} style={styles.jump}>
+              <PressableScale accessibilityLabel="Ir al último mensaje" onPress={() => listRef.current?.scrollToOffset({ animated: true, offset: 0 })} scaleTo={0.88} style={styles.jumpHit}>
+                <MaterialCommunityIcons color={theme.colors.onSurface} name="chevron-down" size={26} />
+              </PressableScale>
+            </Glass>
+          </Animated.View>
+        ) : null}
         <ChatComposer
           editing={editing}
+          sendFilesRef={sendFilesRef}
           group={group}
           members={(room?.members || []).filter((m) => m.jid !== myJid)}
           nameOf={nameOf}
@@ -321,20 +395,43 @@ export default function TodusChat({ contact, contacts, conversations, headerColo
         pinned={!!actionFor && actionFor.stanzaId === pinnedId}
       />
       <ForwardSheet contacts={contacts} conversations={conversations} fromPeer={peerJid} message={forwarding} onClose={() => setForwarding(null)} rooms={rooms} />
-      <MediaViewer item={viewing} onClose={() => setViewing(null)} title={viewing ? nameOf(viewing.direction === "out" ? myJid : viewing.senderJid || peerJid) : ""} />
+      <MediaViewer
+        index={viewing?.index || 0}
+        items={viewing?.items}
+        onClose={() => setViewing(null)}
+        titleOf={(m) => (m ? nameOf(m.direction === "out" ? myJid : m.senderJid || peerJid) : "")}
+      />
       {group ? <GroupInfoSheet contacts={contacts} myJid={myJid} onClose={() => setInfoOpen(false)} onLeft={onBack} room={room} visible={infoOpen} /> : null}
       <Snackbar duration={4000} onDismiss={() => setError("")} style={styles.snack} visible={!!error}>
         {error}
       </Snackbar>
       {confirmNode}
-    </View>
+      {dropping ? (
+        <Animated.View entering={FadeIn.duration(120)} pointerEvents="none" style={styles.dropWrap}>
+          <Glass intensity={60} radius={22} style={styles.dropBox} tint={theme.dark ? "dark" : "light"}>
+            <View style={styles.dropInner}>
+              <MaterialCommunityIcons color="#0d9488" name="tray-arrow-down" size={54} />
+              <Text style={{ color: theme.colors.onSurface, fontSize: 18, fontWeight: "800" }}>Suelta para enviar</Text>
+              <Text numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>a {title}</Text>
+            </View>
+          </Glass>
+        </Animated.View>
+      ) : null}
+    </Root>
   );
 }
 
 const styles = StyleSheet.create({
   bubbleRow: { alignItems: "flex-end", flexDirection: "row", gap: 6 },
-  dayChip: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4 },
+  dropBox: { alignSelf: "stretch", flex: 1 },
+  dropInner: { alignItems: "center", borderColor: "#0d9488", borderRadius: 22, borderStyle: "dashed", borderWidth: 2, flex: 1, gap: 6, justifyContent: "center" },
+  dropWrap: { bottom: 12, left: 12, position: "absolute", right: 12, top: 100, zIndex: 50 },
+  dayText: { fontSize: 11, fontWeight: "700", paddingHorizontal: 12, paddingVertical: 4 },
   dayWrap: { alignItems: "center", marginVertical: 10 },
+  halo: { borderRadius: 220, height: 380, position: "absolute", width: 380 },
+  jump: { height: 44, width: 44 },
+  jumpHit: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+  jumpWrap: { bottom: 76, position: "absolute", right: 14 },
   emptyChat: { alignItems: "center", gap: 6, padding: 40, transform: [{ scaleY: -1 }] },
   flex: { flex: 1 },
   groupAvatarSlot: { height: 28, width: 28 },
@@ -344,7 +441,8 @@ const styles = StyleSheet.create({
   mine: { justifyContent: "flex-end" },
   notice: { borderRadius: 12, maxWidth: "85%", paddingHorizontal: 12, paddingVertical: 6 },
   noticeWrap: { alignItems: "center", marginVertical: 6 },
-  pinBar: { alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: "row", paddingLeft: 14 },
+  pinBar: { alignItems: "center", flexDirection: "row", paddingLeft: 14 },
+  pinWrap: { marginHorizontal: 10 },
   pinMain: { alignItems: "center", flexDirection: "row", flexGrow: 1, flexShrink: 1, gap: 10, paddingVertical: 8 },
   snack: { borderRadius: 14, marginBottom: 80 },
   theirs: { justifyContent: "flex-start" },

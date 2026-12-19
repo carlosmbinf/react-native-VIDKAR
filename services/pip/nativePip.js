@@ -1,5 +1,8 @@
 export const isNativePipAvailable = () => false;
 
+export const startNativeCallService = async () => false;
+export const stopNativeCallService = async () => false;
+
 export const setNativePipPlayerActive = async () => ({
   supported: false,
   playerActive: false,

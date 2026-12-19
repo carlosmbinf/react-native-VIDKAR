@@ -4,7 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { ActivityIndicator, Image, Linking, Platform, StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
-import Animated, { FadeIn, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 
 import { PressableScale, TODUS_GRADIENT } from "./TodusUi";
 import { avatarColor, fmtTime } from "./todusFormat";
@@ -32,23 +32,37 @@ function StateIcon({ state, color }) {
 // oficial son 3GP/AMR-WB). `?a=2` evita reutilizar respuestas antiguas en cache.
 let activePlayer = null; // solo suena uno a la vez
 const LOAD_TIMEOUT_MS = 20000;
+const RATES = [1, 1.5, 2];
+
+// Forma de onda decorativa y estable por mensaje (toDus no manda las muestras reales).
+function waveBars(seed, n) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    const base = 0.25 + ((h >>> 8) % 1000) / 1000 * 0.75;
+    out.push(base * (0.55 + 0.45 * Math.sin((i / n) * Math.PI)));
+  }
+  return out;
+}
 
 // Reproduccion normal por el altavoz: si antes se grabo una nota o hubo una llamada, iOS
 // queda en modo grabacion/auricular y el audio sale bajito por el auricular.
 const playbackMode = () =>
   setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldRouteThroughEarpiece: false, interruptionMode: "duckOthers" }).catch(() => {});
 
-function AudioBubble({ uri, duration, mine, voice }) {
+function AudioBubble({ uri, duration, mine, voice, seed = "" }) {
   const theme = useTheme();
   const [status, setStatus] = React.useState("idle"); // idle | loading | playing | paused | error
   const [pos, setPos] = React.useState(0);
   const [total, setTotal] = React.useState(Number(duration) || 0);
   const [barW, setBarW] = React.useState(0);
+  const [rate, setRate] = React.useState(1);
   const playerRef = React.useRef(null);
   const timeoutRef = React.useRef(null);
   const wantRef = React.useRef(false); // el usuario pidio reproducir
   const wasPlayingRef = React.useRef(false);
-  const progress = useSharedValue(0);
   const src = uri ? `${uri}?a=2` : undefined;
 
   const release = React.useCallback(() => {
@@ -77,13 +91,11 @@ function AudioBubble({ uri, duration, mine, voice }) {
       if (d) setTotal(d);
       const t = st.currentTime || 0;
       setPos(t);
-      progress.value = withTiming(d ? Math.min(1, t / d) : 0, { duration: 180 });
       if (st.didJustFinish) {
         wantRef.current = false;
         wasPlayingRef.current = false;
         p.pause();
         p.seekTo(0);
-        progress.value = 0;
         setPos(0);
         setStatus("paused");
         return;
@@ -125,6 +137,13 @@ function AudioBubble({ uri, duration, mine, voice }) {
     activePlayer = p;
     wantRef.current = true;
     wasPlayingRef.current = false;
+    if (rate !== 1) {
+      try {
+        p.setPlaybackRate(rate);
+      } catch {
+        // se reintenta al siguiente cambio
+      }
+    }
     if (!p.isLoaded) {
       setStatus("loading");
       clearTimeout(timeoutRef.current);
@@ -144,40 +163,59 @@ function AudioBubble({ uri, duration, mine, voice }) {
     if (!p || !total || !barW) return;
     const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / barW));
     p.seekTo(ratio * total);
-    progress.value = ratio;
     setPos(ratio * total);
   };
 
-  const fill = useAnimatedStyle(() => ({ width: `${progress.value * 100}%` }));
+  const cycleRate = () => {
+    const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+    setRate(next);
+    try {
+      playerRef.current?.setPlaybackRate(next);
+    } catch {
+      // aun no cargado: se aplica al reproducir
+    }
+  };
+
   const fg = mine ? "#fff" : theme.colors.onSurface;
   const accent = mine ? "#fff" : "#0d9488";
-  const track = mine ? "rgba(255,255,255,0.35)" : theme.colors.outlineVariant;
+  const dim = mine ? "rgba(255,255,255,0.4)" : theme.colors.outlineVariant;
   const playing = status === "playing";
   const icon = status === "error" ? "reload" : playing ? "pause" : "play";
   const label = status === "error" ? "No se pudo reproducir. Toca para reintentar" : playing ? "Pausar" : "Reproducir";
+  const ratio = total ? Math.min(1, pos / total) : 0;
+  const bars = React.useMemo(() => waveBars(seed, 30), [seed]);
+  const started = playing || pos > 0.05;
   return (
     <View style={styles.audio}>
-      <PressableScale accessibilityLabel={label} onPress={toggle} scaleTo={0.85}>
-        <View style={[styles.playBtn, { backgroundColor: mine ? "rgba(255,255,255,0.22)" : "#0d948822" }]}>
-          {status === "loading" ? <ActivityIndicator color={accent} size="small" /> : <MaterialCommunityIcons color={status === "error" ? "#dc2626" : accent} name={icon} size={24} />}
+      <PressableScale accessibilityLabel={label} onPress={toggle} scaleTo={0.88}>
+        <View style={[styles.playBtn, { backgroundColor: mine ? "rgba(255,255,255,0.24)" : "#0d948824" }]}>
+          {status === "loading" ? <ActivityIndicator color={accent} size="small" /> : <MaterialCommunityIcons color={status === "error" ? "#dc2626" : accent} name={icon} size={26} />}
         </View>
       </PressableScale>
       <View style={styles.audioBody}>
         <View
           onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
-          onStartShouldSetResponder={() => !!playerRef.current?.isLoaded}
           onResponderRelease={seek}
-          style={styles.audioHit}
+          onStartShouldSetResponder={() => !!playerRef.current?.isLoaded}
+          style={styles.wave}
         >
-          <View style={[styles.audioTrack, { backgroundColor: track }]}>
-            <Animated.View style={[styles.audioFill, { backgroundColor: accent }, fill]} />
-          </View>
+          {bars.map((h, i) => (
+            <View key={i} style={[styles.waveBar, { backgroundColor: (i + 0.5) / bars.length <= ratio ? accent : dim, height: 4 + h * 20 }]} />
+          ))}
         </View>
         <View style={styles.audioMeta}>
-          <MaterialCommunityIcons color={fg} name={voice ? "microphone" : "music-note"} size={12} style={{ opacity: 0.7 }} />
-          <Text style={{ color: status === "error" ? "#dc2626" : fg, fontSize: 11, opacity: 0.8 }}>
-            {status === "error" ? "No se pudo reproducir" : fmtDuration(playing || pos ? pos : total)}
+          <Text style={{ color: status === "error" ? "#dc2626" : fg, fontSize: 11, fontVariant: ["tabular-nums"], opacity: 0.85 }}>
+            {status === "error" ? "No se pudo reproducir" : fmtDuration(started ? pos : total)}
           </Text>
+          {started && status !== "error" ? (
+            <PressableScale accessibilityLabel="Velocidad de reproducción" onPress={cycleRate} scaleTo={0.9}>
+              <View style={[styles.rateChip, { backgroundColor: mine ? "rgba(255,255,255,0.24)" : "#0d948822" }]}>
+                <Text style={{ color: fg, fontSize: 10, fontWeight: "800" }}>{rate}×</Text>
+              </View>
+            </PressableScale>
+          ) : (
+            <MaterialCommunityIcons color={fg} name={voice ? "microphone" : "music-note"} size={12} style={{ opacity: 0.6 }} />
+          )}
         </View>
       </View>
     </View>
@@ -243,11 +281,15 @@ function MediaContent({ item, mine, onOpenMedia }) {
     }
     case "video": {
       const size = fitSize(m.width, m.height);
+      // Poster: primer fotograma generado por el servidor (ffmpeg) para tener miniatura real.
+      const poster = uri ? `${uri}?poster=1` : undefined;
       return (
         <PressableScale onPress={() => onOpenMedia?.(item)} scaleTo={0.98}>
           <View style={[styles.mediaBox, size, { backgroundColor: "#0f172a" }]}>
+            {poster ? <Image resizeMode="cover" source={{ uri: poster }} style={StyleSheet.absoluteFill} /> : null}
+            <LinearGradient colors={["transparent", "rgba(0,0,0,0.5)"]} pointerEvents="none" style={styles.videoShade} />
             <View style={styles.playOverlay}>
-              <MaterialCommunityIcons color="#fff" name="play" size={34} />
+              <MaterialCommunityIcons color="#fff" name="play" size={34} style={{ marginLeft: 3 }} />
             </View>
             <View style={styles.videoInfo}>
               <MaterialCommunityIcons color="#fff" name="video-outline" size={14} />
@@ -259,8 +301,17 @@ function MediaContent({ item, mine, onOpenMedia }) {
     }
     case "voice":
     case "audio":
-      return <AudioBubble duration={m.duration} mine={mine} uri={uri} voice={item.kind === "voice"} />;
+      return <AudioBubble duration={m.duration} mine={mine} seed={String(item.mediaKey || item._id || "")} uri={uri} voice={item.kind === "voice"} />;
     case "sticker":
+      // Los stickers animados (Lottie .tgs/.json) necesitan un reproductor propio: se avisa.
+      if (/\.(tgs|json)$/i.test(m.name || "")) {
+        return (
+          <View style={styles.animSticker}>
+            <Text style={{ fontSize: 34 }}>✨</Text>
+            <Text style={{ color: fg, fontSize: 12, opacity: 0.8 }}>Sticker animado</Text>
+          </View>
+        );
+      }
       return uri ? <Image resizeMode="contain" source={{ uri }} style={styles.sticker} /> : <Text style={{ color: fg }}>Sticker</Text>;
     case "file":
       return <FileBubble fg={fg} item={item} mine={mine} />;
@@ -445,12 +496,12 @@ export function UploadingBubble({ label, kind }) {
 }
 
 const styles = StyleSheet.create({
-  audio: { alignItems: "center", flexDirection: "row", gap: 10, minWidth: 200, paddingVertical: 2 },
-  audioBody: { flex: 1, gap: 6 },
-  audioFill: { borderRadius: 3, height: "100%" },
-  audioHit: { justifyContent: "center", paddingVertical: 6 },
-  audioMeta: { alignItems: "center", flexDirection: "row", gap: 4 },
-  audioTrack: { borderRadius: 3, height: 4, overflow: "hidden" },
+  audio: { alignItems: "center", flexDirection: "row", gap: 10, minWidth: 230, paddingVertical: 2 },
+  audioBody: { flex: 1, gap: 2 },
+  audioMeta: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  rateChip: { borderRadius: 10, paddingHorizontal: 7, paddingVertical: 1 },
+  wave: { alignItems: "center", flexDirection: "row", gap: 2, height: 30, justifyContent: "space-between" },
+  waveBar: { borderRadius: 2, width: 3 },
   bubble: { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8 },
   bubbleMedia: { padding: 4 },
   deletedRow: { alignItems: "center", flexDirection: "row", gap: 6 },
@@ -465,8 +516,10 @@ const styles = StyleSheet.create({
   meta: { alignItems: "center", alignSelf: "flex-end", flexDirection: "row", gap: 4, marginTop: 2 },
   metaOverlay: { backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 10, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, position: "absolute", right: 8 },
   pin: { marginTop: -18 },
-  playBtn: { alignItems: "center", borderRadius: 20, height: 40, justifyContent: "center", width: 40 },
-  playOverlay: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 28, height: 56, justifyContent: "center", width: 56 },
+  playBtn: { alignItems: "center", borderRadius: 24, height: 46, justifyContent: "center", width: 46 },
+  playOverlay: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.42)", borderColor: "rgba(255,255,255,0.5)", borderRadius: 30, borderWidth: 1.5, height: 60, justifyContent: "center", width: 60 },
+  animSticker: { alignItems: "center", gap: 4, height: 110, justifyContent: "center", width: 130 },
+  videoShade: { bottom: 0, height: 60, left: 0, position: "absolute", right: 0 },
   quote: { borderLeftWidth: 3, borderRadius: 10, marginBottom: 4, paddingHorizontal: 8, paddingVertical: 5 },
   reactionPill: { borderRadius: 14, borderWidth: 2, flexDirection: "row", gap: 2, paddingHorizontal: 6, paddingVertical: 1 },
   reactionText: { fontSize: 14 },

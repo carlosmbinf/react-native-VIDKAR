@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["VidkarDropModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.vidkardrop.VidkarDropModule"]
+  }
+}

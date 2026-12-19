@@ -23,7 +23,8 @@
         "CFBundleName": "Vidkar",
         "CFBundleAllowMixedLocalizations": true,
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["fetch", "remote-notification", "location"],
+        "UIBackgroundModes": ["audio", "fetch", "remote-notification", "location"],
+        "NSLocalNetworkUsageDescription": "VIDKAR usa la red local para establecer llamadas y videollamadas de Todus con la mejor calidad.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true,
           "NSAllowsLocalNetworking": true,
@@ -52,6 +53,10 @@
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
@@ -101,7 +106,7 @@
         "expo-image-picker",
         { 
           "cameraPermission": "VIDKAR usa la cámara para capturar evidencias de pago y para las videollamadas de Todus.",
-          "photosPermission": "VIDKAR necesita acceso a tus fotos para seleccionar evidencias de pago."
+          "photosPermission": "VIDKAR necesita acceso a tus fotos y videos para seleccionar evidencias de pago y para enviarlos en los chats de Todus."
         }
       ],
       [
