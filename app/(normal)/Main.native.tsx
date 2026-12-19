@@ -45,6 +45,7 @@ import useSystemReducedMotion from "../../hooks/useSystemReducedMotion";
 const Meteor = MeteorBase as unknown as {
   useTracker: <T>(reactiveFn: () => T) => T;
   userId: () => string | null;
+  getAuthToken?: () => string | null;
   user: () => any;
   subscribe: (...args: any[]) => { ready: () => boolean };
   status: () => { connected: boolean };
@@ -193,6 +194,11 @@ function MainScreenContent() {
   const [loginFlightCompletedFor, setLoginFlightCompletedFor] = React.useState<string | null>(
     () => Meteor.userId(),
   );
+  // Meteor.userId() de meteorrn se calcula con Users.findOne(): al reconectar,
+  // el evento `connected` vacía las colecciones locales y devuelve null aunque
+  // la sesión siga viva. Sin este respaldo, cada reconexión mandaba toda la app
+  // al login. El token guardado solo se borra al cerrar sesión de verdad.
+  const lastKnownUserIdRef = React.useRef<string | null>(Meteor.userId());
   const { connected, ready, user, userId } = Meteor.useTracker(
     (): {
       connected: boolean;
@@ -200,7 +206,15 @@ function MainScreenContent() {
       user: any;
       userId: string | null;
     } => {
-      const currentUserId = Meteor.userId();
+      const liveUserId = Meteor.userId();
+      const hasSessionToken = Boolean(Meteor.getAuthToken?.());
+      if (liveUserId) {
+        lastKnownUserIdRef.current = liveUserId;
+      } else if (!hasSessionToken) {
+        lastKnownUserIdRef.current = null;
+      }
+      const currentUserId =
+        liveUserId ?? (hasSessionToken ? lastKnownUserIdRef.current : null);
       const connected = Boolean(Meteor.status()?.connected);
 
       if (!currentUserId) {
