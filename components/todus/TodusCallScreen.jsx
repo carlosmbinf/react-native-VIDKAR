@@ -474,6 +474,11 @@ function MiniCall({ call, contacts }) {
                   </View>
                 )}
                 <LinearGradient colors={["rgba(0,0,0,0.45)", "transparent", "rgba(0,0,0,0.65)"]} locations={[0, 0.35, 1]} pointerEvents="none" style={StyleSheet.absoluteFill} />
+                {hasRemote && hasSelf ? (
+                  <View style={styles.miniSelf}>
+                    <VideoLayer mirror={call.frontCamera} remote={false} stream={call.localStream} style={StyleSheet.absoluteFill} z={2} />
+                  </View>
+                ) : null}
                 <Text numberOfLines={1} style={styles.miniName}>{name}</Text>
                 <Text style={styles.miniTime}>{label}</Text>
               </View>
@@ -636,6 +641,7 @@ const styles = StyleSheet.create({
   miniBodyVideo: { backgroundColor: "#0f172a", borderColor: "rgba(255,255,255,0.45)", borderRadius: 22, borderWidth: 1.5 },
   miniBox: { elevation: 8, left: 0, position: "absolute", shadowColor: "#000", shadowOffset: { height: 6, width: 0 }, shadowOpacity: 0.28, shadowRadius: 14, top: 0 },
   miniName: { color: "#fff", fontSize: 12, fontWeight: "800", left: 10, position: "absolute", right: 40, top: 12 },
+  miniSelf: { backgroundColor: "#0f172a", borderColor: "rgba(255,255,255,0.7)", borderRadius: 10, borderWidth: 1.5, bottom: 56, height: 62, overflow: "hidden", position: "absolute", right: 6, width: 44 },
   miniNoVideo: { alignItems: "center", flex: 1, justifyContent: "center" },
   miniTime: { bottom: 62, color: "#fff", fontSize: 12, fontVariant: ["tabular-nums"], fontWeight: "700", left: 10, position: "absolute" },
   pill: { alignItems: "center", flex: 1, flexDirection: "row", gap: 9, paddingLeft: 10, paddingRight: 96 },
