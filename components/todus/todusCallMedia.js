@@ -7,8 +7,8 @@ import { AppState, Platform, Vibration } from "react-native";
 
 import { getNativePipStatus, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
 import { callStore, pauseLocalVideo } from "./todusCallEngine";
+import { loadRingtone, ringtoneSource } from "./todusRingtone";
 
-const RING = require("../../assets/sounds/todus_ring.wav");
 const RINGBACK = require("../../assets/sounds/todus_ringback.wav");
 const KEEP_AWAKE_TAG = "todus-call";
 const LIVE = new Set(["incoming", "outgoing", "connecting", "active"]);
@@ -62,7 +62,7 @@ function apply(s) {
   if (s.phase === "incoming") {
     if (phaseChanged) {
       route(true); // el timbre suena por el altavoz
-      playTone(RING, "ring");
+      playTone(ringtoneSource(), "ring");
       Vibration.vibrate([0, 900, 1100], true);
     }
   } else {
@@ -120,6 +120,7 @@ function apply(s) {
 
 /** Activa los efectos; devuelve la funcion para desactivarlos. */
 export function startCallMedia() {
+  loadRingtone();
   const unsubscribe = callStore.subscribe(() => apply(callStore.getSnapshot()));
 
   // La camara no se puede capturar con la app en segundo plano: se pausa y se reanuda al volver.

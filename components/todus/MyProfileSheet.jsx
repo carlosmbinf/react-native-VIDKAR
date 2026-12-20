@@ -10,6 +10,7 @@ import { SheetFrame } from "./TodusSheets";
 import { PersonAvatar, PressableScale, tap } from "./TodusUi";
 import { formatPhone } from "./todusFormat";
 import { uploadTodusFile } from "./todusMedia";
+import { BUILTIN_TONES, getRingtoneChoice, loadRingtone, pickDeviceRingtone, previewTone, setRingtoneChoice, stopPreview, subscribeRingtone } from "./todusRingtone";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
 const OPTIONS = [
@@ -66,6 +67,28 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
   const [privacy, setPrivacy] = React.useState(null);
   const [picked, setPicked] = React.useState([]); // excepciones de grupos en edicion
   const [query, setQuery] = React.useState("");
+  const [toneChoice, setToneChoice] = React.useState(getRingtoneChoice());
+  React.useEffect(() => {
+    loadRingtone().then(() => setToneChoice(getRingtoneChoice()));
+    const off = subscribeRingtone(setToneChoice);
+    return () => {
+      off();
+      stopPreview();
+    };
+  }, []);
+  const chooseTone = (next, source) => {
+    previewTone(source);
+    setRingtoneChoice(next);
+  };
+  const pickTone = async () => {
+    setError("");
+    try {
+      const picked = await pickDeviceRingtone();
+      if (picked) previewTone({ uri: picked.uri });
+    } catch (e) {
+      setError(e?.message || "No se pudo usar ese audio");
+    }
+  };
 
   React.useEffect(() => {
     if (!visible) return;
@@ -171,7 +194,7 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
         </PressableScale>
       </View>
     );
-  } else if (mode === "privacy") {
+  } else if (mode === "privacy" || mode === "tones") {
     footer = (
       <PressableScale onPress={() => setMode("view")} style={[styles.btn, { backgroundColor: theme.colors.surfaceVariant }]}>
         <Text style={styles.bold}>Listo</Text>
@@ -179,7 +202,7 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
     );
   }
 
-  const titles = { view: "Mi perfil", edit: "Editar perfil", id: "Nombre de usuario", privacy: "Privacidad", exceptions: "Excepto…" };
+  const titles = { tones: "Tono de llamada", view: "Mi perfil", edit: "Editar perfil", id: "Nombre de usuario", privacy: "Privacidad", exceptions: "Excepto…" };
   return (
     <SheetFrame footer={footer ? <>{error ? <Text style={styles.error}>{error}</Text> : null}{footer}</> : undefined} onClose={onClose} subtitle={!footer && error ? error : undefined} title={titles[mode]} visible={visible}>
       {mode === "view" ? (
@@ -216,6 +239,7 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
               value={me.todusId ? `@${me.todusId}` : "Sin definir"}
             />
             <Row icon="shield-lock-outline" label="Privacidad" onPress={() => setMode("privacy")} value="" />
+            <Row icon="bell-ring-outline" label="Tono de llamada" onPress={() => setMode("tones")} value={toneChoice.id === "custom" ? toneChoice.name : BUILTIN_TONES.find((t) => t.id === toneChoice.id)?.name || ""} />
             {me.avatarKey ? <Row color="#dc2626" icon="image-remove" label="Quitar foto de perfil" onPress={removePhoto} value="" /> : null}
           </View>
         </Animated.View>
@@ -263,6 +287,21 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
             : null}
         </View>
       ) : null}
+      {mode === "tones" ? (
+        <View style={styles.form}>
+          <Text style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">
+            Suena cuando te llaman por toDus. Toca un tono para oírlo y elegirlo.
+          </Text>
+          {BUILTIN_TONES.map((t) => (
+            <ToneRow key={t.id} name={t.name} onPress={() => chooseTone({ id: t.id }, t.source)} selected={toneChoice.id === t.id} />
+          ))}
+          {toneChoice.id === "custom" ? (
+            <ToneRow name={toneChoice.name || "Tono del dispositivo"} onPress={() => previewTone({ uri: toneChoice.uri })} selected subtitle="Del dispositivo" />
+          ) : null}
+          <Row icon="folder-music-outline" label="Elegir del dispositivo…" onPress={pickTone} value="" />
+          {toneChoice.id !== "classic" ? <Row color="#64748b" icon="restore" label="Usar el tono predeterminado" onPress={() => chooseTone({ id: "classic" }, BUILTIN_TONES[0].source)} value="" /> : null}
+        </View>
+      ) : null}
       {mode === "exceptions" ? (
         <View style={styles.form}>
           <Text style={{ color: theme.colors.onSurfaceVariant }} variant="bodySmall">
@@ -291,6 +330,20 @@ export default function MyProfileSheet({ contacts, visible, onClose, status }) {
         </View>
       ) : null}
     </SheetFrame>
+  );
+}
+
+function ToneRow({ name, selected, onPress, subtitle }) {
+  const theme = useTheme();
+  return (
+    <PressableScale onPress={onPress} scaleTo={0.98} style={styles.rowItem}>
+      <MaterialCommunityIcons color={selected ? "#0d9488" : theme.colors.outline} name={selected ? "radiobox-marked" : "radiobox-blank"} size={22} />
+      <View style={styles.flex}>
+        <Text style={{ color: theme.colors.onSurface, fontWeight: "600" }}>{name}</Text>
+        {subtitle ? <Text style={{ color: theme.colors.onSurfaceVariant, fontSize: 12 }}>{subtitle}</Text> : null}
+      </View>
+      <MaterialCommunityIcons color={theme.colors.outline} name="play-circle-outline" size={22} />
+    </PressableScale>
   );
 }
 
