@@ -1,8 +1,8 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { BackHandler, Platform, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { Modal, Platform, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { Text, useTheme } from "react-native-paper";
 import Animated, {
   Easing,
@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   acceptCall,
+  callStore,
   expandCall,
   flipCamera,
   hangup,
@@ -214,16 +215,6 @@ function FullCall({ call, contacts }) {
     return () => clearTimeout(t);
   }, [autoHides, controls, bump]);
 
-  React.useEffect(() => {
-    if (call.phase === "ended" || call.phase === "idle") return undefined;
-    // Atras (Android) minimiza la llamada en vez de colgarla; solo "Colgar" la termina.
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (canMinimize) setMinimized(true);
-      return true;
-    });
-    return () => sub.remove();
-  }, [call.phase, canMinimize]);
-
   const hasRemoteVideo = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
   const hasLocalVideo = Boolean(call.video && call.localStream && call.camOn && RTCView());
   // Mientras suena una videollamada saliente se ve la propia camara a pantalla completa.
@@ -275,7 +266,7 @@ function FullCall({ call, contacts }) {
   const tileHasVideo = swapped ? hasRemoteVideo : hasLocalVideo;
 
   return (
-    <View style={styles.overlay}>
+    <View style={styles.fill}>
       <StatusBar barStyle={tone === "dark" ? "light-content" : "dark-content"} />
       <View style={[styles.root, tone === "light" && { backgroundColor: "#eef2f9" }]}>
         {/* fondo: video grande o degradado */}
@@ -376,8 +367,8 @@ function FullCall({ call, contacts }) {
           <Animated.View pointerEvents={showControls ? "box-none" : "none"} style={[styles.bottom, { paddingBottom: insets.bottom + 24 }, barsStyle, bottomShift]}>
             {call.phase === "incoming" ? (
               <View style={styles.incomingRow}>
-                <RoundButton color="#dc2626" delay={60} icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} tone={tone} />
-                <RoundButton color="#16a34a" delay={120} tone={tone} icon={call.video ? "video" : "phone"} label="Contestar" onPress={acceptCall} size={72} />
+                <RoundButton color="#dc2626" icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} tone={tone} />
+                <RoundButton color="#16a34a" tone={tone} icon={call.video ? "video" : "phone"} label="Contestar" onPress={acceptCall} size={72} />
               </View>
             ) : call.phase === "ended" ? (
               <View style={styles.endedPill}>
@@ -387,15 +378,15 @@ function FullCall({ call, contacts }) {
             ) : (
               <Glass intensity={45} radius={36} style={styles.controls} tint={tone}>
                 <View style={styles.controlsRow}>
-                  <RoundButton active={!call.micOn} delay={40} tone={tone} icon={call.micOn ? "microphone" : "microphone-off"} label={call.micOn ? "Silenciar" : "Activar"} onPress={toggleMic} size={54} />
-                  <RoundButton active={call.speakerOn} delay={60} tone={tone} icon={call.speakerOn ? "volume-high" : "phone-in-talk"} label="Altavoz" onPress={toggleSpeaker} size={54} />
+                  <RoundButton active={!call.micOn} tone={tone} icon={call.micOn ? "microphone" : "microphone-off"} label={call.micOn ? "Silenciar" : "Activar"} onPress={toggleMic} size={54} />
+                  <RoundButton active={call.speakerOn} tone={tone} icon={call.speakerOn ? "volume-high" : "phone-in-talk"} label="Altavoz" onPress={toggleSpeaker} size={54} />
                   {call.video ? (
                     <>
-                      <RoundButton active={!call.camOn} delay={80} tone={tone} icon={call.camOn ? "video" : "video-off"} label="Cámara" onPress={toggleCamera} size={54} />
-                      <RoundButton delay={120} icon="camera-flip-outline" tone={tone} label="Girar" onPress={flipCamera} size={54} />
+                      <RoundButton active={!call.camOn} tone={tone} icon={call.camOn ? "video" : "video-off"} label="Cámara" onPress={toggleCamera} size={54} />
+                      <RoundButton icon="camera-flip-outline" tone={tone} label="Girar" onPress={flipCamera} size={54} />
                     </>
                   ) : null}
-                  <RoundButton color="#dc2626" delay={160} icon="phone-hangup" label="Colgar" tone={tone} onPress={() => hangup()} size={54} />
+                  <RoundButton color="#dc2626" icon="phone-hangup" label="Colgar" tone={tone} onPress={() => hangup()} size={54} />
                 </View>
               </Glass>
             )}
@@ -585,7 +576,7 @@ function SafeCall({ call, contacts }) {
   const status =
     call.phase === "active" && call.startedAt ? fmtDuration(Date.now() - call.startedAt) : call.phase === "incoming" ? "Llamada entrante" : call.phase === "ended" ? call.reason || "Llamada finalizada" : "Conectando…";
   return (
-    <View style={styles.overlay}>
+    <View style={styles.fill}>
       <View style={[styles.root, { alignItems: "center", paddingBottom: insets.bottom + 24, paddingTop: insets.top + 60 }]}>
         <PersonAvatar jid={call.peerJid || ""} label={name} size={120} uri={avatarUri(contact)} />
         <Text style={styles.bigName}>{name}</Text>
@@ -608,15 +599,43 @@ function SafeCall({ call, contacts }) {
   );
 }
 
+// Atras (Android) en la pantalla completa: minimiza la llamada en vez de colgarla; mientras
+// suena no hace nada (hay que contestar o rechazar). Solo "Colgar" termina la llamada.
+function onBackInFullCall() {
+  const { phase } = callStore.getSnapshot();
+  if (phase === "outgoing" || phase === "connecting" || phase === "active") setMinimized(true);
+}
+
 export default function TodusCallScreen({ contacts = [] }) {
   const call = useCallState();
   if (call.phase === "idle") return null;
   // Minimizada: la llamada sigue y se puede navegar por VIDKAR; solo Colgar la termina.
-  if (call.minimized && call.phase !== "incoming") return <MiniCall call={call} contacts={contacts} />;
+  const full = !call.minimized || call.phase === "incoming";
   return (
-    <FullBoundary call={call} contacts={contacts} resetKey={`${call.phase}-${call.video}`}>
-      <FullCall call={call} contacts={contacts} />
-    </FullBoundary>
+    <>
+      {!full ? <MiniCall call={call} contacts={contacts} /> : null}
+      {/* La pantalla completa va en un Modal nativo: tiene su propia ventana, siempre ocupa
+          toda la pantalla y queda por encima de cualquier pantalla, cabecera de cristal u hoja
+          de VIDKAR. Dentro de la capa raiz se pintaba solo a medias (sin fondo ni botones). */}
+      <Modal
+        animationType="fade"
+        hardwareAccelerated
+        navigationBarTranslucent
+        onRequestClose={onBackInFullCall}
+        statusBarTranslucent
+        supportedOrientations={["portrait", "portrait-upside-down", "landscape", "landscape-left", "landscape-right"]}
+        transparent
+        visible={full}
+      >
+        {full ? (
+          <GestureHandlerRootView style={styles.fill}>
+            <FullBoundary call={call} contacts={contacts} resetKey={`${call.phase}-${call.video}`}>
+              <FullCall call={call} contacts={contacts} />
+            </FullBoundary>
+          </GestureHandlerRootView>
+        ) : null}
+      </Modal>
+    </>
   );
 }
 
@@ -635,6 +654,7 @@ const styles = StyleSheet.create({
   controlsRow: { flexDirection: "row", gap: 4 },
   endedPill: { alignItems: "center", backgroundColor: "rgba(220,38,38,0.85)", borderRadius: 22, flexDirection: "row", gap: 8, paddingHorizontal: 18, paddingVertical: 10 },
   endedText: { color: "#fff", fontWeight: "700" },
+  fill: { flex: 1 },
   incomingRow: { flexDirection: "row", justifyContent: "space-around", width: "80%" },
   micOff: { alignItems: "center", backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 14, height: 28, justifyContent: "center", left: 16, position: "absolute", width: 28 },
   miniBody: { borderRadius: PILL_H / 2, flex: 1, overflow: "hidden" },
