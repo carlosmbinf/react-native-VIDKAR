@@ -1,11 +1,13 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { BlurTargetView } from "expo-blur";
 import React, { useEffect, useMemo } from "react";
+import { StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
     MD3DarkTheme,
     MD3LightTheme,
     PaperProvider,
+    ThemeProvider as PaperThemeProvider,
 } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -66,8 +68,14 @@ export default function RootLayout() {
           <SiriSearchNavigation />
           <ProxyVpnWidgetSyncHost />
           <CosmicLogoutHost isDarkMode={isDarkMode} />
-          <TodusCallHost />
         </PaperProvider>
+        {/* La llamada de Todus va FUERA del PaperProvider: su Portal (cabeceras, menus, avisos)
+            se pinta despues de los hijos y taparia la llamada. Aqui queda por encima de todo. */}
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          <PaperThemeProvider theme={theme}>
+            <TodusCallHost />
+          </PaperThemeProvider>
+        </View>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
