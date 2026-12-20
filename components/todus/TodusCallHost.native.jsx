@@ -26,6 +26,13 @@ class CallErrorBoundary extends React.Component {
 
   componentDidCatch(error) {
     console.warn("[todus] capa de llamadas desactivada:", error?.message || error);
+    // Se reintenta en unos segundos: un fallo puntual no debe dejar sin llamadas hasta reiniciar.
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => this.setState({ failed: false }), 4000);
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this.retry);
   }
 
   render() {

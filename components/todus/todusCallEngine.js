@@ -321,6 +321,12 @@ export function setMinimized(minimized) {
   if (state.minimized !== minimized) set({ minimized, bubble: false });
 }
 
+/** Vuelve a la pantalla completa desde la ventana o la burbuja (idempotente, sin condiciones). */
+export function expandCall() {
+  if (state.phase === "idle") return;
+  if (state.minimized || state.bubble) set({ minimized: false, bubble: false });
+}
+
 /** Minimizada: burbuja compacta (true) o ventana flotante con el video del otro (false). */
 export function setBubble(bubble) {
   if (state.minimized && state.bubble !== bubble) set({ bubble });

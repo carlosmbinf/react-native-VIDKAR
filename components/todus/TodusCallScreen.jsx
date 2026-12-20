@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   acceptCall,
+  expandCall,
   flipCamera,
   hangup,
   rejectCall,
@@ -443,7 +444,7 @@ function MiniCall({ call, contacts }) {
     bounds: { bottom: height - insets.bottom - 84, left: 10 + insets.left, right: width - 10 - insets.right, top: insets.top + 64 },
     height: H,
     initial: { h: "r", v: "t" },
-    onTap: () => setMinimized(false),
+    onTap: expandCall,
     width: W,
   });
 
@@ -460,8 +461,9 @@ function MiniCall({ call, contacts }) {
       <Animated.View pointerEvents="box-none" style={[styles.miniBox, { height: H, width: W }, drag.style]}>
         <GestureDetector gesture={drag.gesture}>
           <View collapsable={false} style={[styles.miniBody, showWindow && styles.miniBodyVideo]}>
+            <Pressable accessibilityLabel="Ampliar llamada" onPress={expandCall} style={StyleSheet.absoluteFill} />
             {showWindow ? (
-              <>
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 {hasRemote ? (
                   <VideoLayer mirror={false} remote stream={call.remoteStream} style={StyleSheet.absoluteFill} z={1} />
                 ) : hasSelf ? (
@@ -474,8 +476,9 @@ function MiniCall({ call, contacts }) {
                 <LinearGradient colors={["rgba(0,0,0,0.45)", "transparent", "rgba(0,0,0,0.65)"]} locations={[0, 0.35, 1]} pointerEvents="none" style={StyleSheet.absoluteFill} />
                 <Text numberOfLines={1} style={styles.miniName}>{name}</Text>
                 <Text style={styles.miniTime}>{label}</Text>
-              </>
+              </View>
             ) : (
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Glass intensity={60} radius={PILL_H / 2} style={StyleSheet.absoluteFill} tint={tint}>
                 <View style={[styles.pill, ended && { paddingRight: 14 }]}>
                   <PersonAvatar jid={call.peerJid || ""} label={name} size={42} uri={avatarUri(contact)} />
@@ -485,6 +488,7 @@ function MiniCall({ call, contacts }) {
                   </View>
                 </View>
               </Glass>
+              </View>
             )}
           </View>
         </GestureDetector>
@@ -531,7 +535,7 @@ function MiniCall({ call, contacts }) {
                   <MaterialCommunityIcons color="#fff" name="phone-hangup" size={22} />
                 </View>
               </PressableScale>
-              <PressableScale accessibilityLabel="Ampliar llamada" onPress={() => setMinimized(false)} scaleTo={0.85}>
+              <PressableScale accessibilityLabel="Ampliar llamada" onPress={expandCall} scaleTo={0.85}>
                 <View style={styles.winBtn}>
                   <MaterialCommunityIcons color="#fff" name="arrow-expand" size={17} />
                 </View>
@@ -544,12 +548,71 @@ function MiniCall({ call, contacts }) {
   );
 }
 
+// Si la pantalla completa falla al dibujarse (p. ej. el modulo de video), no se pierde la
+// llamada: se muestra una version minima, solo con foto, estado y botones.
+class FullBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error) {
+    console.warn("[todus] pantalla de llamada, modo seguro:", error?.message || error);
+  }
+
+  componentDidUpdate(prev) {
+    if (this.state.failed && prev.resetKey !== this.props.resetKey) this.setState({ failed: false });
+  }
+
+  render() {
+    return this.state.failed ? <SafeCall call={this.props.call} contacts={this.props.contacts} /> : this.props.children;
+  }
+}
+
+function SafeCall({ call, contacts }) {
+  const insets = useSafeAreaInsets();
+  const { contact, name } = useCallPeer(call, contacts);
+  useTicker(call.phase === "active");
+  const status =
+    call.phase === "active" && call.startedAt ? fmtDuration(Date.now() - call.startedAt) : call.phase === "incoming" ? "Llamada entrante" : call.phase === "ended" ? call.reason || "Llamada finalizada" : "Conectando…";
+  return (
+    <View style={styles.overlay}>
+      <View style={[styles.root, { alignItems: "center", paddingBottom: insets.bottom + 24, paddingTop: insets.top + 60 }]}>
+        <PersonAvatar jid={call.peerJid || ""} label={name} size={120} uri={avatarUri(contact)} />
+        <Text style={styles.bigName}>{name}</Text>
+        <Text style={styles.bigStatus}>{status}</Text>
+        <View style={{ flex: 1 }} />
+        {call.phase === "incoming" ? (
+          <View style={styles.incomingRow}>
+            <RoundButton color="#dc2626" icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} />
+            <RoundButton color="#16a34a" icon={call.video ? "video" : "phone"} label="Contestar" onPress={acceptCall} size={72} />
+          </View>
+        ) : call.phase !== "ended" ? (
+          <View style={styles.incomingRow}>
+            <RoundButton icon="chevron-down" label="Minimizar" onPress={() => setMinimized(true)} size={64} />
+            <RoundButton active={!call.micOn} icon={call.micOn ? "microphone" : "microphone-off"} label="Silenciar" onPress={toggleMic} size={64} />
+            <RoundButton color="#dc2626" icon="phone-hangup" label="Colgar" onPress={() => hangup()} size={64} />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 export default function TodusCallScreen({ contacts = [] }) {
   const call = useCallState();
   if (call.phase === "idle") return null;
   // Minimizada: la llamada sigue y se puede navegar por VIDKAR; solo Colgar la termina.
   if (call.minimized && call.phase !== "incoming") return <MiniCall call={call} contacts={contacts} />;
-  return <FullCall call={call} contacts={contacts} />;
+  return (
+    <FullBoundary call={call} contacts={contacts} resetKey={`${call.phase}-${call.video}`}>
+      <FullCall call={call} contacts={contacts} />
+    </FullBoundary>
+  );
 }
 
 const styles = StyleSheet.create({
