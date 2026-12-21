@@ -433,7 +433,11 @@ function TodusScreenBody() {
       confirmLabel: "Cambiar número",
     });
 
-  const header = (props) => <AppHeader backgroundColor={TODUS_HEADER_COLOR} backHref="/(normal)/Main" showBackButton {...props} />;
+  // Con dos columnas la cabecera va dentro de la lista (sin portal), si no se pintaba a todo
+  // el ancho encima de la cabecera del chat.
+  const header = (props) => (
+    <AppHeader backgroundColor={TODUS_HEADER_COLOR} backHref="/(normal)/Main" portal={!split} showBackButton {...props} />
+  );
   const root = { backgroundColor: theme.colors.background };
   const centered = (children) => <View style={[styles.flex, styles.center]}>{children}</View>;
 
