@@ -35,6 +35,32 @@ public final class VidkarDropView: ExpoView, UIDropInteractionDelegate {
     addInteraction(UIDropInteraction(delegate: self))
   }
 
+  // iOS 26 añade a cada UIScrollView un "scroll edge effect" (desenfoque de bordes). Con la lista
+  // invertida del chat y el puntero de Mac/iPad aparecía como un desenfoque de todo el chat por
+  // debajo de la cabecera y el compositor (que ya llevan su propio cristal): se oculta.
+  public override func layoutSubviews() {
+    super.layoutSubviews()
+    hideScrollEdgeEffects(in: self)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      guard let self else { return }
+      self.hideScrollEdgeEffects(in: self)
+    }
+  }
+
+  private func hideScrollEdgeEffects(in view: UIView) {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *), let scroll = view as? UIScrollView {
+      scroll.topEdgeEffect.isHidden = true
+      scroll.bottomEdgeEffect.isHidden = true
+      scroll.leftEdgeEffect.isHidden = true
+      scroll.rightEdgeEffect.isHidden = true
+    }
+    #endif
+    for sub in view.subviews {
+      hideScrollEdgeEffects(in: sub)
+    }
+  }
+
   // MARK: UIDropInteractionDelegate
 
   public func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {

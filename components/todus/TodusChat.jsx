@@ -47,10 +47,10 @@ function useLastSeen(jid, enabled) {
 
 // Fondo del chat: degradado suave con halos de color (el cristal de la cabecera y del
 // compositor lo desenfoca al pasar por debajo).
-function ChatWallpaper({ dark }) {
+function ChatWallpaper({ dark, onWidth }) {
   const colors = dark ? ["#06201f", "#0a1a1f", "#0b1220"] : ["#dff3ee", "#e8f1f7", "#eef2f9"];
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View onLayout={onWidth ? (e) => onWidth(Math.round(e.nativeEvent.layout.width)) : undefined} pointerEvents="none" style={StyleSheet.absoluteFill}>
       <LinearGradient colors={colors} end={{ x: 0.8, y: 1 }} start={{ x: 0.1, y: 0 }} style={StyleSheet.absoluteFill} />
       <View style={[styles.halo, { backgroundColor: dark ? "rgba(20,184,166,0.16)" : "rgba(20,184,166,0.20)", right: -90, top: 120 }]} />
       <View style={[styles.halo, { backgroundColor: dark ? "rgba(59,130,246,0.12)" : "rgba(59,130,246,0.14)", bottom: 140, left: -120 }]} />
@@ -77,6 +77,10 @@ export default function TodusChat({ contact, contacts, conversations, myJid, onB
   const insets = useSafeAreaInsets();
   // El compositor flota sobre la lista: se mide su alto para dejar ese hueco al final del chat.
   const [composerH, setComposerH] = React.useState(76);
+  // Ancho del panel del chat: en pantallas grandes (o con la lista al lado) las burbujas no
+  // deben estirarse a todo el ancho.
+  const [paneW, setPaneW] = React.useState(0);
+  const bubbleMax = paneW > 700 ? Math.min(Math.round(paneW * 0.65), 640) : undefined;
   const [kbOpen, setKbOpen] = React.useState(false);
   React.useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKbOpen(true));
@@ -263,6 +267,7 @@ export default function TodusChat({ contact, contacts, conversations, myJid, onB
           <MessageBubble
             highlighted={highlight === item.stanzaId}
             item={msg}
+            maxWidth={bubbleMax}
             lastOfRun={lastOfRun}
             mine={mine}
             nameOf={nameOf}
@@ -289,7 +294,7 @@ export default function TodusChat({ contact, contacts, conversations, myJid, onB
 
   return (
     <Root style={styles.flex} {...rootProps}>
-      <ChatWallpaper dark={theme.dark} />
+      <ChatWallpaper dark={theme.dark} onWidth={setPaneW} />
       <ChatHeader
         avatar={avatarUri(group ? room : contact)}
         group={group}

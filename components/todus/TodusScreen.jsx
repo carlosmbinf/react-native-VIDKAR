@@ -10,6 +10,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from "react-native";
 import {
   ActivityIndicator,
@@ -59,6 +60,8 @@ import { useTodusLists } from "./useTodusData";
 const TODUS_HEADER_COLOR = MENU_PRINCIPAL_HEADER_COLOR; // mismo cristal que el menú principal
 const isGroupJid = (jid) => /@muclight\./.test(jid || "");
 const UNDO_MS = 4500; // tiempo para deshacer el borrado de un chat
+// A partir de este ancho (iPad, Mac, tablets) la lista va a la izquierda y el chat a la derecha.
+const SPLIT_MIN_WIDTH = 768;
 
 // ---- vinculacion ------------------------------------------------------------
 
@@ -263,6 +266,9 @@ function TodusScreenBody() {
   const theme = useTheme();
   const hasAccess = useTodusAccess();
   const data = useTodusLists();
+  const { width } = useWindowDimensions();
+  const split = width >= SPLIT_MIN_WIDTH;
+  const listWidth = Math.round(Math.min(420, Math.max(320, width * 0.34)));
 
   const [selected, setSelected] = React.useState(null);
   const [profileJid, setProfileJid] = React.useState(null);
@@ -457,57 +463,70 @@ function TodusScreenBody() {
     );
   }
 
-  // ---- perfil -----------------------------------------------------------------
-  if (profileJid) {
-    return (
-      <View style={[styles.flex, root]}>
-        <TodusProfile
-          contact={contactByJid.get(profileJid)}
-          jid={profileJid}
-          onBack={() => setProfileJid(null)}
-          onChat={(j) => {
-            setProfileJid(null);
-            setSelected(j);
-          }}
-          onOpenGroup={(j) => {
-            setProfileJid(null);
-            setSelected(j);
-          }}
-        />
-      </View>
-    );
-  }
-
   const myJid = `${data.status.phone}@im.todus.cu`;
 
-  // ---- canal ------------------------------------------------------------------
-  if (channelSel) {
-    return (
-      <View style={[styles.flex, root]}>
-        <ChannelView chJid={channelSel} contacts={data.contacts} headerColor={TODUS_HEADER_COLOR} myJid={myJid} onBack={() => setChannelSel(null)} />
-      </View>
+  // ---- detalle (perfil, canal o chat) ----------------------------------------
+  let detail = null;
+  if (profileJid) {
+    detail = (
+      <TodusProfile
+        contact={contactByJid.get(profileJid)}
+        jid={profileJid}
+        key={`p-${profileJid}`}
+        onBack={() => setProfileJid(null)}
+        onChat={(j) => {
+          setProfileJid(null);
+          setSelected(j);
+        }}
+        onOpenGroup={(j) => {
+          setProfileJid(null);
+          setSelected(j);
+        }}
+      />
+    );
+  } else if (channelSel) {
+    detail = (
+      <ChannelView chJid={channelSel} contacts={data.contacts} headerColor={TODUS_HEADER_COLOR} key={`c-${channelSel}`} myJid={myJid} onBack={() => setChannelSel(null)} />
+    );
+  } else if (selected) {
+    detail = (
+      <TodusChat
+        contact={contactByJid.get(selected)}
+        contacts={data.contacts}
+        conversations={data.conversations}
+        headerColor={TODUS_HEADER_COLOR}
+        key={`m-${selected}`}
+        myJid={myJid}
+        onBack={() => setSelected(null)}
+        onOpenProfile={() => setProfileJid(selected)}
+        peerJid={selected}
+        room={roomByJid.get(selected)}
+        rooms={data.rooms}
+      />
     );
   }
 
-  // ---- chat -------------------------------------------------------------------
-  if (selected) {
-    return (
-      <View style={[styles.flex, root]}>
-        <TodusChat
-          contact={contactByJid.get(selected)}
-          contacts={data.contacts}
-          conversations={data.conversations}
-          headerColor={TODUS_HEADER_COLOR}
-          myJid={myJid}
-          onBack={() => setSelected(null)}
-          onOpenProfile={() => setProfileJid(selected)}
-          peerJid={selected}
-          room={roomByJid.get(selected)}
-          rooms={data.rooms}
-        />
-      </View>
-    );
+  // Movil: una sola columna, el detalle ocupa toda la pantalla.
+  if (!split && detail) {
+    return <View style={[styles.flex, root]}>{detail}</View>;
   }
+
+  // Abrir algo en el panel derecho cierra lo que hubiera abierto antes.
+  const openChat = (jid) => {
+    setProfileJid(null);
+    setChannelSel(null);
+    setSelected(jid);
+  };
+  const openChannel = (jid) => {
+    setProfileJid(null);
+    setSelected(null);
+    setChannelSel(jid);
+  };
+  const openProfile = (jid) => {
+    setChannelSel(null);
+    setProfileJid(jid);
+  };
+  const activeJid = split ? profileJid || channelSel || selected : null;
 
   // ---- lista ------------------------------------------------------------------
   const unread = data.conversations.reduce((n, c) => n + (c.unread || 0), 0);
@@ -537,8 +556,13 @@ function TodusScreenBody() {
       secondary = `${item.roomDoc.memberCount} miembros`;
     }
     const hasUnread = tab === "chats" && item.conv.unread > 0;
+    const active = activeJid === item.jid;
     const row = (
-      <PressableScale onPress={() => setSelected(item.jid)} scaleTo={0.98} style={styles.rowInner}>
+      <PressableScale
+        onPress={() => openChat(item.jid)}
+        scaleTo={0.98}
+        style={[styles.rowInner, active && { backgroundColor: theme.dark ? "rgba(45,212,191,0.14)" : "rgba(13,148,136,0.10)" }]}
+      >
         <PersonAvatar group={item.room} jid={item.jid} label={item.label} online={online} size={50} uri={avatarUri(item.room ? item.roomDoc || roomByJid.get(item.jid) : contact)} />
         <View style={styles.rowText}>
           <Text numberOfLines={1} style={hasUnread ? styles.rowTitleUnread : undefined} variant="titleSmall">
@@ -553,7 +577,7 @@ function TodusScreenBody() {
           </Text>
         </View>
         {tab === "contacts" ? (
-          <PressableScale onPress={() => setProfileJid(item.jid)} scaleTo={0.85} style={styles.profileBtn}>
+          <PressableScale onPress={() => openProfile(item.jid)} scaleTo={0.85} style={styles.profileBtn}>
             <MaterialCommunityIcons color="#0d9488" name="account-circle-outline" size={26} />
           </PressableScale>
         ) : null}
@@ -588,7 +612,7 @@ function TodusScreenBody() {
     );
   };
 
-  return (
+  const listPane = (
     <View style={[styles.flex, root]}>
       {header({
         title: "Todus",
@@ -626,7 +650,7 @@ function TodusScreenBody() {
       {tab === "status" ? (
         <StatusesPanel contacts={data.contacts} me={data.status.me} myJid={myJid} onError={setNotice} statuses={data.statuses} />
       ) : null}
-      {tab === "channels" ? <ChannelsPanel channels={data.channels} onOpen={setChannelSel} query={query} /> : null}
+      {tab === "channels" ? <ChannelsPanel channels={data.channels} onOpen={openChannel} query={query} /> : null}
       {listTab ? (
       <Animated.FlatList
         contentContainerStyle={styles.listContent}
@@ -653,7 +677,7 @@ function TodusScreenBody() {
                 onChangeNumber={unlink}
                 status={data.status}
               />
-              <OnlineStrip contacts={onlineContacts} onOpen={setSelected} />
+              <OnlineStrip contacts={onlineContacts} onOpen={openChat} />
             </View>
           ) : null
         }
@@ -670,13 +694,13 @@ function TodusScreenBody() {
           ]}
         />
       ) : null}
-      <CreateChannelSheet onClose={() => setSheet(null)} onCreated={setChannelSel} visible={sheet === "channel"} />
+      <CreateChannelSheet onClose={() => setSheet(null)} onCreated={openChannel} visible={sheet === "channel"} />
       <JoinLinkSheet
         onClose={() => setSheet(null)}
         onJoined={(kind, jid) => {
           setNotice(kind === "channel" ? "Te has suscrito al canal" : "Te has unido al grupo");
           if (kind === "channel") setTab("channels");
-          else if (jid) setSelected(jid);
+          else if (jid) openChat(jid);
         }}
         visible={sheet === "join"}
       />
@@ -684,8 +708,8 @@ function TodusScreenBody() {
       <Snackbar duration={3500} onDismiss={() => setNotice("")} style={styles.snack} visible={!!notice}>
         {notice}
       </Snackbar>
-      <NewChatSheet contacts={data.contacts} onClose={() => setSheet(null)} onStart={setSelected} visible={sheet === "chat"} />
-      <NewGroupSheet contacts={data.contacts} onClose={() => setSheet(null)} onCreated={setSelected} visible={sheet === "group"} />
+      <NewChatSheet contacts={data.contacts} onClose={() => setSheet(null)} onStart={openChat} visible={sheet === "chat"} />
+      <NewGroupSheet contacts={data.contacts} onClose={() => setSheet(null)} onCreated={openChat} visible={sheet === "group"} />
       <Snackbar
         action={{ label: "Deshacer", onPress: undoDelete, textColor: "#5eead4" }}
         duration={UNDO_MS}
@@ -699,6 +723,44 @@ function TodusScreenBody() {
         {deleteError}
       </Snackbar>
       {confirmNode}
+    </View>
+  );
+
+  if (!split) return listPane;
+
+  // Pantalla grande: lista a la izquierda y el chat (o un aviso) a la derecha, como WhatsApp.
+  return (
+    <View style={[styles.flex, styles.splitRow, root]}>
+      <View style={[styles.listPane, { width: listWidth }]}>{listPane}</View>
+      <View style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]} />
+      <View style={styles.detailPane}>{detail || <EmptyDetail dark={theme.dark} />}</View>
+    </View>
+  );
+}
+
+function EmptyDetail({ dark }) {
+  const theme = useTheme();
+  const colors = dark ? ["#06201f", "#0a1a1f", "#0b1220"] : ["#dff3ee", "#e8f1f7", "#eef2f9"];
+  return (
+    <View style={[styles.flex, styles.center]}>
+      <LinearGradient colors={colors} end={{ x: 0.8, y: 1 }} start={{ x: 0.1, y: 0 }} style={StyleSheet.absoluteFill} />
+      <Animated.View entering={FadeIn.duration(260)} style={styles.emptyDetail}>
+        <LinearGradient colors={TODUS_GRADIENT} style={styles.linkBadge}>
+          <Text style={styles.linkBadgeText}>T</Text>
+        </LinearGradient>
+        <Text style={{ color: theme.colors.onSurface, fontWeight: "800" }} variant="headlineSmall">
+          toDus en VIDKAR
+        </Text>
+        <Text style={[styles.muted, { color: theme.colors.onSurfaceVariant }]} variant="bodyMedium">
+          Selecciona un chat, contacto, grupo o canal de la lista para verlo aquí.
+        </Text>
+      </Animated.View>
+      <View style={styles.emptyFoot}>
+        <MaterialCommunityIcons color={theme.colors.onSurfaceVariant} name="lock-outline" size={14} />
+        <Text style={{ color: theme.colors.onSurfaceVariant }} variant="labelSmall">
+          Tus credenciales de toDus se guardan cifradas en el servidor.
+        </Text>
+      </View>
     </View>
   );
 }
@@ -729,6 +791,12 @@ const styles = StyleSheet.create({
   heroRetry: { backgroundColor: "#fff", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
   heroRetryText: { color: "#0f766e", fontSize: 12, fontWeight: "800" },
   center: { alignItems: "center", justifyContent: "center", padding: 24 },
+  detailPane: { flex: 1, overflow: "hidden" },
+  divider: { width: StyleSheet.hairlineWidth },
+  emptyDetail: { alignItems: "center", gap: 12, maxWidth: 420 },
+  emptyFoot: { alignItems: "center", bottom: 24, flexDirection: "row", gap: 6, position: "absolute" },
+  listPane: { overflow: "hidden" },
+  splitRow: { flexDirection: "row" },
   chip: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingBottom: 6, paddingHorizontal: 14 },
   demoChip: { backgroundColor: "rgba(0,0,0,0.28)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },

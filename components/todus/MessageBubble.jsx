@@ -415,7 +415,7 @@ export function ReactionsRow({ reactions, mine, onPress }) {
  * Burbuja de un mensaje de toDus: texto, adjuntos, cita, reenviado, editado, borrado,
  * reacciones y estado (pendiente / enviado / entregado / leido).
  */
-export default function MessageBubble({ item, mine, lastOfRun, showName, senderName, nameOf, onLongPress, onOpenMedia, onPressReply, highlighted }) {
+export default function MessageBubble({ item, mine, lastOfRun, showName, senderName, nameOf, onLongPress, onOpenMedia, onPressReply, highlighted, maxWidth }) {
   const theme = useTheme();
   const fg = mine ? "#fff" : theme.colors.onSurface;
   const sticker = item.kind === "sticker";
@@ -467,7 +467,7 @@ export default function MessageBubble({ item, mine, lastOfRun, showName, senderN
     highlighted && styles.highlight,
   ];
   return (
-    <View style={{ alignItems: mine ? "flex-end" : "flex-start", maxWidth: "82%" }}>
+    <View style={{ alignItems: mine ? "flex-end" : "flex-start", maxWidth: maxWidth || "82%" }}>
       <PressableScale haptic={false} onLongPress={() => onLongPress?.(item)} onPress={() => {}} scaleTo={0.985}>
         {sticker && !item.deleted ? (
           <View style={styles.stickerWrap}>
