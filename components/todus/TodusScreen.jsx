@@ -53,7 +53,7 @@ import {
   peerLabel,
   presenceLabel,
 } from "./todusFormat";
-import useTodusAccess, { callTodus, todusErrorMessage, useTodusAccessReady } from "./useTodusAccess";
+import useTodusAccess, { callTodus, todusErrorMessage, useMeteorReady, useTodusAccessReady } from "./useTodusAccess";
 import { useTodusLists } from "./useTodusData";
 
 const TODUS_HEADER_COLOR = MENU_PRINCIPAL_HEADER_COLOR; // mismo cristal que el menú principal
@@ -258,7 +258,14 @@ function useTodusForeground(enabled) {
 
 export default function TodusScreen() {
   // La capa de llamadas vive en el layout raiz (TodusCallHost): suena en toda la app.
-  return <TodusScreenBody />;
+  const ready = useMeteorReady();
+  if (ready) return <TodusScreenBody />;
+  return (
+    <View style={styles.flex}>
+      <AppHeader backgroundColor={TODUS_HEADER_COLOR} backHref="/(normal)/Main" showBackButton title="Todus" />
+      <ActivityIndicator style={styles.flex} />
+    </View>
+  );
 }
 
 function TodusScreenBody() {

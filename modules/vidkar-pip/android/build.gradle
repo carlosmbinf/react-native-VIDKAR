@@ -13,3 +13,8 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // ReactHost: mantiene React Native activo en Picture in Picture.
+  implementation "com.facebook.react:react-android"
+}

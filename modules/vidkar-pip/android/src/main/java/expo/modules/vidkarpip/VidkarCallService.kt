@@ -11,12 +11,14 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.content.ContextCompat
 
 /**
  * Servicio en primer plano de una llamada de Todus. Solo existe mientras dura la llamada:
  * evita que Android silencie el microfono (y detenga la camara) cuando el usuario sale de la
- * app, y muestra la notificacion obligatoria "Llamada en curso" que devuelve a la app al tocarla.
+ * app, mantiene la reproduccion del audio y el video del otro en Picture in Picture, y muestra
+ * la notificacion obligatoria "Llamada en curso" que devuelve a la app al tocarla.
  */
 class VidkarCallService : Service() {
   // Tipo con el que esta en primer plano (null = todavia no).
@@ -37,36 +39,41 @@ class VidkarCallService : Service() {
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Llamada en curso"
     val video = intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false
 
-    try {
-      ensureChannel()
-      val notification = buildNotification(title, text)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        // Cada tipo exige su permiso de ejecucion concedido; si no, startForeground lanza SecurityException.
-        var type = 0
-        if (granted(android.Manifest.permission.RECORD_AUDIO)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        if (video && granted(android.Manifest.permission.CAMERA)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        if (type == 0) {
-          stopSelf()
-          return START_NOT_STICKY
-        }
-        if (foregroundType == type) {
-          // Solo cambia el texto: repetir startForeground desde segundo plano puede lanzar en
-          // Android 14+ y mataria el servicio en mitad de la llamada.
-          notify(notification)
-        } else {
-          startForeground(NOTIFICATION_ID, notification, type)
-          foregroundType = type
-        }
-      } else {
-        startForeground(NOTIFICATION_ID, notification)
-      }
-    } catch (_: Exception) {
-      // Android 12+ no permite iniciarlo desde segundo plano: la llamada sigue sin servicio.
-      stopSelf()
+    ensureChannel()
+    val notification = buildNotification(title, text)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      startForeground(NOTIFICATION_ID, notification)
       return START_NOT_STICKY
+    }
+    // Tono de espera, voz y video del otro: siguen sonando y viendose en PiP. Va desde el
+    // principio porque cambiar de tipo con la app ya en segundo plano puede fallar.
+    var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    // Microfono y camara exigen su permiso concedido; si no, startForeground lanza SecurityException.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      if (granted(android.Manifest.permission.RECORD_AUDIO)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+      if (video && granted(android.Manifest.permission.CAMERA)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+    }
+    // Solo cambia el texto: repetir startForeground desde segundo plano puede lanzar en
+    // Android 14+ y mataria el servicio en mitad de la llamada.
+    if (foregroundType == type) notify(notification)
+    else if (!enterForeground(notification, type)) {
+      if (foregroundType != null) notify(notification) // sigue con el tipo que ya tenia
+      // Aceptada con la app ya fuera: sin microfono/camara, pero el servicio debe pasar a primer
+      // plano igualmente o Android cerraria la app.
+      else if (!enterForeground(notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)) stopSelf()
     }
     return START_NOT_STICKY
   }
+
+  private fun enterForeground(notification: Notification, type: Int): Boolean =
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIFICATION_ID, notification, type)
+      foregroundType = type
+      true
+    } catch (e: Exception) {
+      Log.w("VidkarCallService", "tipo de servicio $type no permitido ahora", e)
+      false
+    }
 
   private fun notify(notification: Notification) {
     (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification)

@@ -1,15 +1,31 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
-import { Platform } from "react-native";
+import { AppRegistry, Platform } from "react-native";
 
 const NativeVidkarPip = requireOptionalNativeModule("VidkarPip");
 
+// La abre y la cierra el modulo nativo mientras dura la llamada: solo evita que JS se detenga.
+if (Platform.OS === "android") {
+  AppRegistry.registerHeadlessTask("VidkarCall", () => () => new Promise(() => {}));
+}
+
 export const isNativePipAvailable = () => Platform.OS === "android" && Boolean(NativeVidkarPip);
 
-// Android: entrada/salida de Picture in Picture. Devuelve la funcion para dejar de escuchar.
+// Android: entrada/salida de Picture in Picture: listener(enPip, appOculta). `appOculta` llega al
+// cerrar la ventana o salir sin PiP. Devuelve la funcion para dejar de escuchar.
 export const addNativePipListener = (listener) => {
   if (!isNativePipAvailable() || typeof NativeVidkarPip.addListener !== "function") return () => {};
-  const sub = NativeVidkarPip.addListener("onPipChange", (event) => listener(Boolean(event?.active)));
+  const sub = NativeVidkarPip.addListener("onPipChange", (event) => listener(Boolean(event?.active), Boolean(event?.hidden)));
   return () => sub.remove();
+};
+
+// Cierra la ventana PiP (la llamada termino) sin traer la app a primer plano.
+export const closeNativePip = async () => {
+  if (!isNativePipAvailable() || typeof NativeVidkarPip.closePip !== "function") return false;
+  try {
+    return await NativeVidkarPip.closePip();
+  } catch (_error) {
+    return false;
+  }
 };
 
 // Servicio en primer plano de una llamada (Android): mantiene microfono/camara fuera de la app.

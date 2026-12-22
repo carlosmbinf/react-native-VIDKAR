@@ -5,24 +5,42 @@ import { AppState, Platform, useWindowDimensions } from "react-native";
 
 import { addNativePipListener, getNativePipStatus } from "../../services/pip/nativePip";
 
+// Al salir de PiP la actividad tarda un momento en recuperar las barras del sistema. React Native
+// copia ese estado al abrir un `Modal`: si se abre antes, las barras se quedan ocultas.
+const LEAVE_DELAY_MS = 350;
+
 export function useAndroidPip() {
   const [inPip, setInPip] = React.useState(false);
   const { width, height } = useWindowDimensions();
+  const turn = React.useRef(0); // el evento siempre gana a una consulta anterior
+  const leaveTimer = React.useRef(undefined);
+  const apply = React.useCallback((active) => {
+    clearTimeout(leaveTimer.current);
+    if (active) setInPip(true);
+    else leaveTimer.current = setTimeout(() => setInPip(false), LEAVE_DELAY_MS);
+  }, []);
   const refresh = React.useCallback(() => {
     if (Platform.OS !== "android") return;
-    getNativePipStatus().then((s) => setInPip(Boolean(s.inPictureInPicture))).catch(() => {});
-  }, []);
+    turn.current += 1;
+    const mine = turn.current;
+    getNativePipStatus()
+      .then((s) => mine === turn.current && apply(Boolean(s.inPictureInPicture)))
+      .catch(() => {});
+  }, [apply]);
   React.useEffect(() => {
     if (Platform.OS !== "android") return undefined;
-    const removePip = addNativePipListener(setInPip);
+    const removePip = addNativePipListener((active) => {
+      turn.current += 1;
+      apply(active);
+    });
     const appState = AppState.addEventListener("change", refresh);
     return () => {
       removePip();
       appState.remove();
+      clearTimeout(leaveTimer.current);
     };
-  }, [refresh]);
-  // El evento nativo no llega si la app se abrio desde un aviso estando cerrada: al entrar o
-  // salir de PiP cambian el tamaño y el estado de la app, y entonces se consulta.
+  }, [apply, refresh]);
+  // Respaldo del evento: al entrar o salir de PiP cambian el tamaño y el estado de la app.
   React.useEffect(refresh, [refresh, width, height]);
   return inPip;
 }

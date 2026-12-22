@@ -191,6 +191,10 @@ const getCallPushData = (payload: unknown): Record<string, unknown> | null => {
 const presentCallNotification = async (data: Record<string, unknown>) => {
   const notifications = getNotifications();
   if (!notifications) return;
+  // El push puede llegar tarde: si esa llamada ya se ve o se contesto en la app, sobra.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const call = require("../../components/todus/todusCallEngine").callStore.getSnapshot();
+  if (call.phase !== "idle" && call.phase !== "ended" && call.peerJid === String(data.item || "")) return;
   await notifications.setNotificationChannelAsync(TODUS_CALL_CHANNEL_ID, {
     importance: notifications.AndroidImportance.MAX,
     lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,

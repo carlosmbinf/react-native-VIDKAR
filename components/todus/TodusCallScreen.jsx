@@ -47,6 +47,10 @@ const fmtDuration = (ms) => {
 
 // La hora es estado (no `Date.now()` en el render): con React Compiler el valor calculado en el
 // render queda memorizado y el contador de la llamada no avanzaba.
+// Mientras conecta ya hay stream pero sin imagen: se veria en negro.
+const canShowRemoteVideo = (call) =>
+  Boolean(call.phase === "active" && call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+
 function useNow(active) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -228,7 +232,7 @@ function FullCall({ call, contacts }) {
     setControls(true);
   }, [call.phase]);
 
-  const hasRemoteVideo = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+  const hasRemoteVideo = canShowRemoteVideo(call);
   const hasLocalVideo = Boolean(call.video && call.localStream && call.camOn && RTCView());
   // Mientras suena una videollamada saliente se ve la propia camara a pantalla completa.
   const selfPreview = call.video && !hasRemoteVideo && hasLocalVideo && (call.phase === "outgoing" || call.phase === "connecting");
@@ -439,7 +443,7 @@ function MiniCall({ call, contacts }) {
   const { contact, name } = useCallPeer(call, contacts);
   const now = useNow(call.phase === "active");
   const ended = call.phase === "ended";
-  const hasRemote = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+  const hasRemote = canShowRemoteVideo(call);
   const hasSelf = Boolean(call.video && call.localStream && call.camOn && RTCView());
   const showWindow = Boolean(call.video) && !call.bubble && !ended;
   const W = showWindow ? WIN_W : PILL_W;
@@ -628,11 +632,13 @@ function onBackInFullCall() {
 // En Picture in Picture de Android el video se pinta en la vista de la actividad, sin Modal.
 function PipCall({ call, contacts }) {
   const { contact, name } = useCallPeer(call, contacts);
-  const hasRemote = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+  const hasRemote = canShowRemoteVideo(call);
   return (
     <View style={[StyleSheet.absoluteFill, styles.pip]}>
       {hasRemote ? (
         <VideoLayer mirror={false} remote stream={call.remoteStream} style={StyleSheet.absoluteFill} z={1} />
+      ) : call.phase !== "active" && call.localStream && call.camOn && RTCView() ? (
+        <VideoLayer mirror={call.frontCamera} remote={false} stream={call.localStream} style={StyleSheet.absoluteFill} z={1} />
       ) : (
         <PersonAvatar jid={call.peerJid || ""} label={name} size={64} uri={avatarUri(contact)} />
       )}
@@ -643,6 +649,7 @@ function PipCall({ call, contacts }) {
 export default function TodusCallScreen({ contacts = [] }) {
   const call = useCallState();
   const inPip = useAndroidPip();
+  const { height: windowHeight } = useWindowDimensions();
   // Minimizada: la llamada sigue y se puede navegar por VIDKAR; solo Colgar la termina.
   const full = call.phase !== "idle" && (!call.minimized || call.phase === "incoming");
 
@@ -675,7 +682,9 @@ export default function TodusCallScreen({ contacts = [] }) {
         visible={full}
       >
         {full ? (
-          <GestureHandlerRootView style={styles.fill}>
+          // Android: el Modal a veces se queda con la medida inicial, sin las barras del sistema,
+          // y se veia la app por debajo de la llamada.
+          <GestureHandlerRootView style={[styles.fill, Platform.OS === "android" && { minHeight: windowHeight }]}>
             <FullBoundary call={call} contacts={contacts} resetKey={`${call.phase}-${call.video}`}>
               <FullCall call={call} contacts={contacts} />
             </FullBoundary>

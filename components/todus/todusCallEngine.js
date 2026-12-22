@@ -42,12 +42,14 @@ export const RTCRemoteView = () => {
 
 const QUALITY = 2; // CallQuality por defecto del APK (send/receive = 2)
 const RING_TIMEOUT_MS = 45 * 1000;
+const CONNECT_TIMEOUT_MS = 40 * 1000; // contestada pero sin conexion: no se queda "Conectando…"
 const STUN = { urls: "stun:l.google.com:19302" }; // mismo STUN que el APK
 
 const IDLE = {
   phase: "idle", // idle | outgoing | incoming | connecting | active | ended
   peerJid: null,
   callId: "",
+  remoteCallId: "", // callId del que llama (llamada entrante)
   video: false,
   outgoing: false,
   micOn: true,
@@ -133,6 +135,12 @@ const stopStream = (stream) => {
 };
 
 let turnPromise = null; // credenciales TURN pedidas mientras suena, para conectar antes
+
+// Usa el mismo temporizador que el timbre: se anula al conectar y al terminar.
+function startConnectTimer() {
+  clearTimeout(ringTimer);
+  ringTimer = setTimeout(() => state.phase === "connecting" && hangup("No se pudo conectar"), CONNECT_TIMEOUT_MS);
+}
 
 const randomCallId = () => `${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}`;
 
@@ -277,10 +285,12 @@ export async function startCall(peerJid, video) {
   generation += 1;
   const stale = staleCheck();
   try {
+    const turn = iceServers(); // en paralelo con la camara: suena antes
+    turn.catch(() => {});
     const stream = await getMedia(video);
     if (stale()) return stopStream(stream);
     set({ localStream: stream });
-    const servers = await iceServers();
+    const servers = await turn;
     if (stale()) return;
     createPeer(servers, stream);
     await sendVital(`CALL ${QUALITY} ${video ? "1" : "0"}`, stale);
@@ -297,6 +307,7 @@ export async function acceptCall() {
   if (state.phase !== "incoming") return;
   clearTimeout(ringTimer);
   set({ phase: "connecting" });
+  startConnectTimer();
   if (!webrtcAvailable()) {
     await send("REJECT");
     finish("Esta versión de la app no incluye llamadas. Actualízala.");
@@ -436,7 +447,12 @@ async function handleSignal(sig) {
       callTodus("todus.call.signal", from, "REJECT", sig.callId || "0").catch(() => {});
       return;
     }
-    if (busy) return;
+    if (busy) {
+      // El mismo contacto vuelve a llamar (se le cerro la app): la llamada vieja ya no existe.
+      const live = state.phase === "connecting" || state.phase === "active";
+      if (!live || (sig.callId || "") === state.remoteCallId) return;
+      cleanup();
+    }
     clearTimeout(endTimer);
     const video = payload.split(" ")[1] === "1";
     generation += 1;
@@ -444,7 +460,7 @@ async function handleSignal(sig) {
     turnPromise.catch(() => {});
     // El receptor usa su propio callId (CallState del APK); el del llamante solo sirve
     // para CHECKING_REQUEST, que ya hizo el servidor antes de reenviar el CALL.
-    set({ ...IDLE, minimized: false, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), camOn: video, speakerOn: video });
+    set({ ...IDLE, minimized: false, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), remoteCallId: sig.callId || "", camOn: video, speakerOn: video });
     // Reenviada al abrir la app desde el push: ya llevaba `ringingFor` segundos sonando.
     const left = RING_TIMEOUT_MS - Math.max(0, Number(sig.ringingFor) || 0) * 1000;
     if (left <= 0) {
@@ -466,6 +482,7 @@ async function handleSignal(sig) {
         if (!state.outgoing || !pc) return;
         clearTimeout(ringTimer);
         set({ phase: "connecting" });
+        startConnectTimer();
         // OfferToReceiveAudio/Video = true siempre (WebRtcSessionManagerImpl).
         const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
         await pc.setLocalDescription(offer);

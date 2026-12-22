@@ -23,6 +23,12 @@ export const useTodusAccessReady = () =>
     return ready && Boolean(Meteor.user());
   }, []);
 
+/**
+ * true cuando ya existe la conexion con Meteor. Al abrir Todus desde una notificacion con la app
+ * cerrada, la pantalla se monta antes de Meteor.connect() y suscribirse ahi cierra la app.
+ */
+export const useMeteorReady = () => Meteor.useTracker(() => Boolean(Meteor.status().hasDdp), []);
+
 // Promesa sobre Meteor.call (compatible con meteorrn).
 export const callTodus = (method, ...args) => {
   return new Promise((resolve, reject) => {

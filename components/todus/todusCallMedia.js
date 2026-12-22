@@ -5,7 +5,7 @@ import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, Platform, Vibration } from "react-native";
 
-import { addNativePipListener, getNativePipStatus, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
+import { addNativePipListener, closeNativePip, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
 import { callStore, pauseLocalVideo } from "./todusCallEngine";
 import { loadRingtone, ringtoneSource } from "./todusRingtone";
 
@@ -84,7 +84,8 @@ function apply(s) {
 
   // Android: con una videollamada a pantalla completa, salir de la app abre Picture in
   // Picture (VidkarPip). Minimizada o de voz no: sigue el audio sin ventana flotante.
-  const wantPip = Boolean(s.video && !s.minimized && (s.phase === "connecting" || s.phase === "active"));
+  // Con la camara ya abierta: antes, el dialogo de permisos contaria como salir de la app.
+  const wantPip = Boolean(s.video && s.localStream && !s.minimized && (s.phase === "outgoing" || s.phase === "connecting" || s.phase === "active"));
   if (wantPip !== pipOn) {
     pipOn = wantPip;
     // Videollamada = ventana vertical 9:16 (no el 16:9 de un reproductor).
@@ -105,6 +106,9 @@ function apply(s) {
     serviceKey = null;
     stopNativeCallService().catch(() => {});
   }
+
+  // La llamada termino (o la cortaron) con la app en la ventana flotante: se cierra la ventana.
+  if (s.phase === "ended" && phaseChanged) closeNativePip().catch(() => {});
 
   const live = LIVE.has(s.phase);
   if (live && !awake) {
@@ -131,23 +135,16 @@ export function startCallMedia() {
   apply(callStore.getSnapshot());
 
   // La camara no se puede capturar con la app en segundo plano: se pausa y se reanuda al volver.
-  // En Android la ventana PiP sigue visible, asi que alli la camara sigue activa.
+  // En Android, en la ventana PiP la app sigue "active" y la camara sigue transmitiendo; el aviso
+  // de que ya no se ve (ventana cerrada, pantalla apagada o salida sin PiP) llega del modulo.
   let bgTimer = null;
   const appSub = AppState.addEventListener("change", (next) => {
     clearTimeout(bgTimer);
-    if (next === "active") return pauseLocalVideo(false);
-    if (next !== "background") return undefined;
-    bgTimer = setTimeout(async () => {
-      if (Platform.OS === "android" && (await getNativePipStatus()).inPictureInPicture) return;
-      pauseLocalVideo(true);
-    }, 400);
-    return undefined;
+    if (next === "active") pauseLocalVideo(false);
+    else if (next === "background" && Platform.OS !== "android") bgTimer = setTimeout(() => pauseLocalVideo(true), 400);
   });
-
-  // Android: cerrar la ventana PiP no cambia el AppState (ya estaba en segundo plano); sin esto
-  // la camara seguiria transmitiendo sin que el usuario vea nada. Al volver, "active" la reanuda.
-  const removePipListener = addNativePipListener((inPip) => {
-    if (!inPip && AppState.currentState !== "active") pauseLocalVideo(true);
+  const removePipListener = addNativePipListener((_inPip, hidden) => {
+    if (hidden) pauseLocalVideo(true);
   });
 
   return () => {
