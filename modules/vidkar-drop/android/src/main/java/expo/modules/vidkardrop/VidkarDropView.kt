@@ -1,6 +1,7 @@
 package expo.modules.vidkardrop
 
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -23,6 +24,14 @@ class VidkarDropView(context: Context, appContext: AppContext) : ExpoView(contex
   init {
     setOnDragListener { _, event -> handle(event) }
   }
+
+  // A los hijos los mide y coloca React Native (Yoga). ExpoView es un LinearLayout: si hace su
+  // propio layout los pone en fila y el chat queda fuera de pantalla (solo se veia el fondo).
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
 
   private fun handle(event: DragEvent): Boolean {
     when (event.action) {
@@ -47,7 +56,10 @@ class VidkarDropView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun receive(event: DragEvent): Boolean {
     val clip: ClipData = event.clipData ?: return false
-    val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.take(10)
+    val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+      // Solo content://: un file:// soltado por otra app podria apuntar a datos privados propios.
+      .filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+      .take(10)
     if (uris.isEmpty()) {
       onDropError(mapOf("message" to "No hay archivos para enviar"))
       return false

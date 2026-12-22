@@ -19,12 +19,17 @@ import androidx.core.content.ContextCompat
  * app, y muestra la notificacion obligatoria "Llamada en curso" que devuelve a la app al tocarla.
  */
 class VidkarCallService : Service() {
+  // Tipo con el que esta en primer plano (null = todavia no).
+  private var foregroundType: Int? = null
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
       stopForegroundCompat()
-      stopSelf()
+      foregroundType = null
+      // Con startId: si ya hay otro arranque en cola (llamada nueva), no se detiene.
+      stopSelf(startId)
       return START_NOT_STICKY
     }
 
@@ -44,7 +49,14 @@ class VidkarCallService : Service() {
           stopSelf()
           return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, notification, type)
+        if (foregroundType == type) {
+          // Solo cambia el texto: repetir startForeground desde segundo plano puede lanzar en
+          // Android 14+ y mataria el servicio en mitad de la llamada.
+          notify(notification)
+        } else {
+          startForeground(NOTIFICATION_ID, notification, type)
+          foregroundType = type
+        }
       } else {
         startForeground(NOTIFICATION_ID, notification)
       }
@@ -54,6 +66,10 @@ class VidkarCallService : Service() {
       return START_NOT_STICKY
     }
     return START_NOT_STICKY
+  }
+
+  private fun notify(notification: Notification) {
+    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification)
   }
 
   private fun granted(permission: String) =

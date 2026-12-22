@@ -5,7 +5,7 @@ import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, Platform, Vibration } from "react-native";
 
-import { getNativePipStatus, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
+import { addNativePipListener, getNativePipStatus, setNativePipPlayerActive, startNativeCallService, stopNativeCallService } from "../../services/pip/nativePip";
 import { callStore, pauseLocalVideo } from "./todusCallEngine";
 import { loadRingtone, ringtoneSource } from "./todusRingtone";
 
@@ -18,7 +18,7 @@ let tone = null;
 let last = { phase: "idle", speakerOn: null, video: false };
 let awake = false;
 let pipOn = false;
-let serviceOn = false;
+let serviceKey = null; // texto y tipo ya enviados al servicio en primer plano
 
 const releaseAwake = () => {
   try {
@@ -92,12 +92,17 @@ function apply(s) {
   }
 
   // Android: servicio en primer plano mientras dura la llamada (mic y camara fuera de la app).
-  const wantService = Platform.OS === "android" && (s.phase === "connecting" || s.phase === "active" || s.phase === "outgoing");
-  if (wantService && (!serviceOn || s.video !== last.video)) {
-    serviceOn = true;
-    startNativeCallService("Llamada de Todus", s.phase === "active" ? "Llamada en curso · toca para volver" : "Conectando…", s.video).catch(() => {});
-  } else if (!wantService && serviceOn) {
-    serviceOn = false;
+  // Se arranca con el stream local ya creado: antes no hay permisos y Android cerraria la app.
+  const wantService = Platform.OS === "android" && Boolean(s.localStream) && (s.phase === "connecting" || s.phase === "active" || s.phase === "outgoing");
+  if (wantService) {
+    const text = s.phase === "active" ? "Llamada en curso · toca para volver" : s.phase === "outgoing" ? "Llamando…" : "Conectando…";
+    const key = `${text}|${s.video}`;
+    if (key !== serviceKey) {
+      serviceKey = key;
+      startNativeCallService("Llamada de Todus", text, s.video).catch(() => {});
+    }
+  } else if (serviceKey) {
+    serviceKey = null;
     stopNativeCallService().catch(() => {});
   }
 
@@ -122,6 +127,8 @@ function apply(s) {
 export function startCallMedia() {
   loadRingtone();
   const unsubscribe = callStore.subscribe(() => apply(callStore.getSnapshot()));
+  // Si ya habia una llamada (app abierta desde el aviso), sus efectos se aplican ahora.
+  apply(callStore.getSnapshot());
 
   // La camara no se puede capturar con la app en segundo plano: se pausa y se reanuda al volver.
   // En Android la ventana PiP sigue visible, asi que alli la camara sigue activa.
@@ -137,13 +144,20 @@ export function startCallMedia() {
     return undefined;
   });
 
+  // Android: cerrar la ventana PiP no cambia el AppState (ya estaba en segundo plano); sin esto
+  // la camara seguiria transmitiendo sin que el usuario vea nada. Al volver, "active" la reanuda.
+  const removePipListener = addNativePipListener((inPip) => {
+    if (!inPip && AppState.currentState !== "active") pauseLocalVideo(true);
+  });
+
   return () => {
     unsubscribe();
+    removePipListener();
     appSub.remove();
     clearTimeout(bgTimer);
     pauseLocalVideo(false);
-    if (serviceOn) {
-      serviceOn = false;
+    if (serviceKey) {
+      serviceKey = null;
       stopNativeCallService().catch(() => {});
     }
     stopTone();

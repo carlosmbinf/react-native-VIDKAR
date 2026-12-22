@@ -75,7 +75,7 @@
       "expo-router",
       ["@config-plugins/react-native-webrtc", { "cameraPermission": "VIDKAR usa la cámara para capturar evidencias de pago y para las videollamadas de Todus.", "microphonePermission": "VIDKAR usa el micrófono para las llamadas de Todus." }],
       ["expo-contacts", { "contactsPermission": "VIDKAR usa tu agenda para mostrarte cuáles de tus contactos tienen Todus." }],
-      ["expo-audio", { "microphonePermission": "VIDKAR usa el micrófono para grabar notas de voz y para las llamadas de Todus." }],
+      ["expo-audio", { "microphonePermission": "VIDKAR usa el micrófono para grabar notas de voz y para las llamadas de Todus.", "enableBackgroundPlayback": false }],
       "@bacons/apple-targets",
       "./plugins/with-vidkar-google-maps-key.js",
       "./plugins/with-vidkar-xcode-object-version.js",

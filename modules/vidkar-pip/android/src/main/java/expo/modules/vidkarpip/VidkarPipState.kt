@@ -19,8 +19,14 @@ object VidkarPipState {
 
   fun isPlayerActive(): Boolean = playerActive
 
+  // La usa el modulo para avisar a JS (p. ej. cuando el usuario cierra la ventana PiP).
+  @Volatile
+  var onPictureInPictureChange: ((Boolean) -> Unit)? = null
+
   fun setInPictureInPicture(active: Boolean) {
+    val changed = inPictureInPicture != active
     inPictureInPicture = active
+    if (changed) onPictureInPictureChange?.invoke(active)
   }
 
   fun isInPictureInPicture(): Boolean = inPictureInPicture

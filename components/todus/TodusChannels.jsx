@@ -704,7 +704,7 @@ export function ChannelView({ chJid, onBack, headerColor, myJid, contacts }) {
         subtitle={channel ? `${channel.subscribers || 0} suscriptores` : ""}
         title={channel?.name || "Canal"}
       />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <Animated.FlatList
           contentContainerStyle={styles.chatContent}
           data={pubs}

@@ -87,10 +87,52 @@ export const callStore = {
   },
 };
 
-const send = (command) => {
+const sendStrict = (command) => {
   if (!state.peerJid) return Promise.resolve();
-  return callTodus("todus.call.signal", state.peerJid, command, state.callId).catch(() => {});
+  return callTodus("todus.call.signal", state.peerJid, command, state.callId);
 };
+const send = (command) => sendStrict(command).catch(() => {});
+
+// CALL y PICKED no pueden perderse en silencio: un reintento y, si falla, se avisa.
+const sendVital = async (command, stale) => {
+  try {
+    await sendStrict(command);
+  } catch (e) {
+    if (stale()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (stale()) return;
+    await sendStrict(command).catch(() => {
+      throw e;
+    });
+  }
+};
+
+// Cada llamada tiene su numero: tras un await se comprueba que siga siendo la misma, para no
+// dejar microfono/camara abiertos ni enviar señales de una llamada ya colgada.
+let generation = 0;
+const staleCheck = () => {
+  const mine = generation;
+  return () => mine !== generation || state.phase === "idle" || state.phase === "ended";
+};
+// `stop()` solo apaga la pista: sin `release()` el capturador y las pistas nativas se quedan en
+// memoria en cada llamada. Se libera despues, cuando la vista de video ya no los usa.
+const stopStream = (stream) => {
+  if (!stream) return;
+  try {
+    stream.getTracks().forEach((t) => t.stop());
+  } catch {
+    // ya detenido
+  }
+  setTimeout(() => {
+    try {
+      stream.release();
+    } catch {
+      // ya liberado
+    }
+  }, 600);
+};
+
+let turnPromise = null; // credenciales TURN pedidas mientras suena, para conectar antes
 
 const randomCallId = () => `${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}${Math.floor(Math.random() * 10)}`;
 
@@ -198,11 +240,7 @@ function cleanup() {
   clearTimeout(ringTimer);
   clearTimeout(iceFailTimer);
   iceFailTimer = null;
-  try {
-    state.localStream?.getTracks().forEach((t) => t.stop());
-  } catch {
-    // ya detenido
-  }
+  stopStream(state.localStream);
   try {
     pc?.close();
   } catch {
@@ -215,6 +253,8 @@ function cleanup() {
 }
 
 function finish(reason) {
+  generation += 1;
+  turnPromise = null;
   cleanup();
   set({ phase: "ended", reason, localStream: null, remoteStream: null });
   clearTimeout(endTimer);
@@ -234,15 +274,21 @@ export async function startCall(peerJid, video) {
     finish("Esta versión de la app no incluye llamadas. Actualízala.");
     return;
   }
+  generation += 1;
+  const stale = staleCheck();
   try {
     const stream = await getMedia(video);
+    if (stale()) return stopStream(stream);
     set({ localStream: stream });
     const servers = await iceServers();
+    if (stale()) return;
     createPeer(servers, stream);
-    await send(`CALL ${QUALITY} ${video ? "1" : "0"}`);
+    await sendVital(`CALL ${QUALITY} ${video ? "1" : "0"}`, stale);
+    if (stale()) return;
     ringTimer = setTimeout(() => hangup("No contestó"), RING_TIMEOUT_MS);
   } catch (e) {
-    await send("END");
+    if (stale()) return;
+    send("END");
     finish(todusErrorMessage(e));
   }
 }
@@ -256,28 +302,52 @@ export async function acceptCall() {
     finish("Esta versión de la app no incluye llamadas. Actualízala.");
     return;
   }
+  const stale = staleCheck();
   try {
     const stream = await getMedia(state.video);
+    if (stale()) return stopStream(stream);
     set({ localStream: stream, camOn: state.video });
-    createPeer(await iceServers(), stream);
-    await send(`PICKED ${QUALITY}`);
+    const servers = await (turnPromise ? turnPromise.catch(() => iceServers()) : iceServers());
+    if (stale()) return;
+    createPeer(servers, stream);
+    await sendVital(`PICKED ${QUALITY}`, stale);
+    if (stale()) return;
     // La pantalla de voz del APK avisa que la camara esta apagada.
     if (!state.video) send("CONFIG CAMERA_false");
   } catch (e) {
-    await send("REJECT");
+    if (stale()) return;
+    send("REJECT");
     finish(todusErrorMessage(e));
   }
 }
 
+// "Aceptar" desde la notificacion: la app puede abrirse antes de que llegue el CALL.
+let answerRequest = null; // { peerJid, until }
+export function answerFromNotification(peerJid) {
+  if (!peerJid) return;
+  if (state.phase === "incoming" && state.peerJid === peerJid) {
+    acceptCall();
+    return;
+  }
+  answerRequest = { peerJid, until: Date.now() + RING_TIMEOUT_MS };
+}
+
+/** "Rechazar" desde la notificacion: si la llamada ya esta en pantalla, se quita (el
+ * rechazo lo envia quien llama a esto). */
+export function dismissFromNotification(peerJid) {
+  answerRequest = null;
+  if (state.phase === "incoming" && state.peerJid === peerJid) finish("Llamada rechazada");
+}
+
 export async function rejectCall() {
   if (state.phase !== "incoming") return;
-  await send("REJECT");
+  send("REJECT");
   finish("Llamada rechazada");
 }
 
 export async function hangup(reason = "Llamada finalizada") {
   if (state.phase === "idle" || state.phase === "ended") return;
-  await send("END");
+  send("END");
   finish(reason);
 }
 
@@ -369,6 +439,9 @@ async function handleSignal(sig) {
     if (busy) return;
     clearTimeout(endTimer);
     const video = payload.split(" ")[1] === "1";
+    generation += 1;
+    turnPromise = iceServers();
+    turnPromise.catch(() => {});
     // El receptor usa su propio callId (CallState del APK); el del llamante solo sirve
     // para CHECKING_REQUEST, que ya hizo el servidor antes de reenviar el CALL.
     set({ ...IDLE, minimized: false, phase: "incoming", peerJid: from, video, outgoing: false, callId: randomCallId(), camOn: video, speakerOn: video });
@@ -379,6 +452,9 @@ async function handleSignal(sig) {
       return;
     }
     ringTimer = setTimeout(() => state.phase === "incoming" && finish("Llamada perdida"), left);
+    const answer = answerRequest?.peerJid === from && Date.now() < answerRequest.until;
+    answerRequest = null;
+    if (answer) acceptCall();
     return;
   }
 

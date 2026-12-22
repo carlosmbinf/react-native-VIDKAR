@@ -16,6 +16,13 @@ const useTodusAccess = () =>
 
 export default useTodusAccess;
 
+/** false mientras la cuenta aun carga o se reconecta: no es lo mismo que no tener acceso. */
+export const useTodusAccessReady = () =>
+  Meteor.useTracker(() => {
+    const ready = Meteor.subscribe("todus.access").ready();
+    return ready && Boolean(Meteor.user());
+  }, []);
+
 // Promesa sobre Meteor.call (compatible con meteorrn).
 export const callTodus = (method, ...args) => {
   return new Promise((resolve, reject) => {

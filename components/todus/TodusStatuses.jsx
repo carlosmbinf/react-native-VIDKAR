@@ -12,6 +12,7 @@ import { SheetFrame, SheetList, useConfirmSheet } from "./TodusSheets";
 import { PersonAvatar, PressableScale, TODUS_GRADIENT, tap } from "./TodusUi";
 import { peerLabel } from "./todusFormat";
 import { QUICK_REACTIONS, argbToHex, hexToArgb, mediaUri, uploadTodusFile } from "./todusMedia";
+import { useAndroidPip } from "./useAndroidPip";
 import { callTodus, todusErrorMessage } from "./useTodusAccess";
 
 const { VLCPlayer } = require("react-native-vlc-media-player");
@@ -119,6 +120,7 @@ function StatusBody({ status, onReady }) {
  * toque a izquierda/derecha para navegar y mantener pulsado para pausar.
  */
 export function StatusViewer({ groups, start, onClose, nameOf, avatarOf, myJid }) {
+  const inPip = useAndroidPip();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [pos, setPos] = React.useState(start || { g: 0, i: 0 });
@@ -231,7 +233,7 @@ export function StatusViewer({ groups, start, onClose, nameOf, avatarOf, myJid }
   if (!visible || !status) return null;
   const ownerJid = mine ? myJid : group.jid;
   return (
-    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible>
+    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={!inPip}>
       <StatusBar barStyle="light-content" />
       <View style={styles.viewer}>
         <Animated.View entering={ZoomIn.duration(200)} key={status.statusId} style={StyleSheet.absoluteFill}>

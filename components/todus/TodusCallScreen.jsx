@@ -1,7 +1,7 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { Modal, Platform, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
+import { BackHandler, Modal, Platform, Pressable, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { Text, useTheme } from "react-native-paper";
 import Animated, {
@@ -31,6 +31,7 @@ import {
   toggleSpeaker,
 } from "./todusCallEngine";
 import { avatarUri } from "./todusAvatar";
+import { useAndroidPip } from "./useAndroidPip";
 import { Glass } from "./TodusGlass";
 import { PersonAvatar, PressableScale } from "./TodusUi";
 import { peerLabel } from "./todusFormat";
@@ -44,13 +45,16 @@ const fmtDuration = (ms) => {
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 };
 
-function useTicker(active) {
-  const [, setN] = React.useState(0);
+// La hora es estado (no `Date.now()` en el render): con React Compiler el valor calculado en el
+// render queda memorizado y el contador de la llamada no avanzaba.
+function useNow(active) {
+  const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
     if (!active) return undefined;
-    const t = setInterval(() => setN((n) => n + 1), 1000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [active]);
+  return now;
 }
 
 const clamp = (v, lo, hi) => {
@@ -195,11 +199,15 @@ function FullCall({ call, contacts }) {
   const [controls, setControls] = React.useState(true);
   const [bump, setBump] = React.useState(0);
   const [swapped, setSwapped] = React.useState(false);
+  const [box, setBox] = React.useState(null);
   const ctrl = useSharedValue(1);
-  useTicker(call.phase === "active");
+  const now = useNow(call.phase === "active");
 
-  // Ventana de Picture in Picture (Android la reduce): solo video, sin controles.
-  const compact = Math.min(width, height) < 300;
+  // Se mide la vista real: tras volver de PiP las dimensiones de ventana pueden quedarse
+  // pequeñas y la pantalla salia sin cabecera ni botones. (El PiP de Android va aparte.)
+  const viewW = box?.width || width;
+  const viewH = box?.height || height;
+  const compact = Math.min(viewW, viewH) < 300;
   const live = call.phase === "connecting" || call.phase === "active";
   const canMinimize = call.phase === "outgoing" || live;
   const autoHides = call.video && call.phase === "active";
@@ -211,9 +219,14 @@ function FullCall({ call, contacts }) {
 
   React.useEffect(() => {
     if (!autoHides || !controls) return undefined;
-    const t = setTimeout(() => setControls(false), 4500);
+    const t = setTimeout(() => setControls(false), 6000);
     return () => clearTimeout(t);
   }, [autoHides, controls, bump]);
+
+  // Al cambiar de fase (p. ej. al conectar) los botones vuelven a verse.
+  React.useEffect(() => {
+    setControls(true);
+  }, [call.phase]);
 
   const hasRemoteVideo = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
   const hasLocalVideo = Boolean(call.video && call.localStream && call.camOn && RTCView());
@@ -232,7 +245,7 @@ function FullCall({ call, contacts }) {
     outgoing: call.video ? "Videollamada · llamando…" : "Llamando…",
     incoming: call.video ? "Videollamada entrante" : "Llamada entrante",
     connecting: "Conectando…",
-    active: call.startedAt ? fmtDuration(Date.now() - call.startedAt) : "En llamada",
+    active: call.startedAt ? fmtDuration(now - call.startedAt) : "En llamada",
     ended: call.reason || "Llamada finalizada",
   }[call.phase];
 
@@ -240,9 +253,9 @@ function FullCall({ call, contacts }) {
   const TILE_H = 160;
   const bounds = {
     left: 14 + insets.left,
-    right: width - 14 - insets.right,
+    right: viewW - 14 - insets.right,
     top: insets.top + 74,
-    bottom: height - insets.bottom - (showControls ? 150 : 22),
+    bottom: viewH - insets.bottom - (showControls ? 150 : 22),
   };
   const drag = useCornerDrag({
     bounds,
@@ -253,7 +266,7 @@ function FullCall({ call, contacts }) {
   });
 
   const toggleBars = () => {
-    if (!autoHides && call.phase !== "connecting") return;
+    if (!autoHides) return;
     setControls((c) => !c);
     setBump((n) => n + 1);
   };
@@ -268,7 +281,13 @@ function FullCall({ call, contacts }) {
   return (
     <View style={styles.fill}>
       <StatusBar barStyle={tone === "dark" ? "light-content" : "dark-content"} />
-      <View style={[styles.root, tone === "light" && { backgroundColor: "#eef2f9" }]}>
+      <View
+        onLayout={(e) => {
+          const { width: w, height: h } = e.nativeEvent.layout;
+          setBox((b) => (b?.width === w && b?.height === h ? b : { width: w, height: h }));
+        }}
+        style={[styles.root, tone === "light" && { backgroundColor: "#eef2f9" }]}
+      >
         {/* fondo: video grande o degradado */}
         {bigIsVideo ? (
           <VideoLayer
@@ -364,7 +383,7 @@ function FullCall({ call, contacts }) {
 
         {/* controles */}
         {!compact ? (
-          <Animated.View pointerEvents={showControls ? "box-none" : "none"} style={[styles.bottom, { paddingBottom: insets.bottom + 24 }, barsStyle, bottomShift]}>
+          <Animated.View onTouchStart={() => setBump((n) => n + 1)} pointerEvents={showControls ? "box-none" : "none"} style={[styles.bottom, { paddingBottom: insets.bottom + 24 }, barsStyle, bottomShift]}>
             {call.phase === "incoming" ? (
               <View style={styles.incomingRow}>
                 <RoundButton color="#dc2626" icon="phone-hangup" label="Rechazar" onPress={rejectCall} size={72} tone={tone} />
@@ -418,7 +437,7 @@ function MiniCall({ call, contacts }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { contact, name } = useCallPeer(call, contacts);
-  useTicker(call.phase === "active");
+  const now = useNow(call.phase === "active");
   const ended = call.phase === "ended";
   const hasRemote = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
   const hasSelf = Boolean(call.video && call.localStream && call.camOn && RTCView());
@@ -442,7 +461,7 @@ function MiniCall({ call, contacts }) {
   const label = ended
     ? call.reason || "Llamada finalizada"
     : call.phase === "active" && call.startedAt
-      ? fmtDuration(Date.now() - call.startedAt)
+      ? fmtDuration(now - call.startedAt)
       : call.phase === "outgoing"
         ? "Llamando…"
         : "Conectando…";
@@ -572,9 +591,9 @@ class FullBoundary extends React.Component {
 function SafeCall({ call, contacts }) {
   const insets = useSafeAreaInsets();
   const { contact, name } = useCallPeer(call, contacts);
-  useTicker(call.phase === "active");
+  const now = useNow(call.phase === "active");
   const status =
-    call.phase === "active" && call.startedAt ? fmtDuration(Date.now() - call.startedAt) : call.phase === "incoming" ? "Llamada entrante" : call.phase === "ended" ? call.reason || "Llamada finalizada" : "Conectando…";
+    call.phase === "active" && call.startedAt ? fmtDuration(now - call.startedAt) : call.phase === "incoming" ? "Llamada entrante" : call.phase === "ended" ? call.reason || "Llamada finalizada" : "Conectando…";
   return (
     <View style={styles.fill}>
       <View style={[styles.root, { alignItems: "center", paddingBottom: insets.bottom + 24, paddingTop: insets.top + 60 }]}>
@@ -606,11 +625,39 @@ function onBackInFullCall() {
   if (phase === "outgoing" || phase === "connecting" || phase === "active") setMinimized(true);
 }
 
+// En Picture in Picture de Android el video se pinta en la vista de la actividad, sin Modal.
+function PipCall({ call, contacts }) {
+  const { contact, name } = useCallPeer(call, contacts);
+  const hasRemote = Boolean(call.video && call.remoteStream && call.remoteCamOn && RTCRemoteView());
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.pip]}>
+      {hasRemote ? (
+        <VideoLayer mirror={false} remote stream={call.remoteStream} style={StyleSheet.absoluteFill} z={1} />
+      ) : (
+        <PersonAvatar jid={call.peerJid || ""} label={name} size={64} uri={avatarUri(contact)} />
+      )}
+    </View>
+  );
+}
+
 export default function TodusCallScreen({ contacts = [] }) {
   const call = useCallState();
-  if (call.phase === "idle") return null;
+  const inPip = useAndroidPip();
   // Minimizada: la llamada sigue y se puede navegar por VIDKAR; solo Colgar la termina.
-  const full = !call.minimized || call.phase === "incoming";
+  const full = call.phase !== "idle" && (!call.minimized || call.phase === "incoming");
+
+  // Respaldo de Atras (Android) por si tras PiP el foco queda en la Activity y no en el Modal.
+  React.useEffect(() => {
+    if (!full) return undefined;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onBackInFullCall();
+      return true;
+    });
+    return () => sub.remove();
+  }, [full]);
+
+  if (call.phase === "idle") return null;
+  if (inPip && full) return <PipCall call={call} contacts={contacts} />;
   return (
     <>
       {!full ? <MiniCall call={call} contacts={contacts} /> : null}
@@ -678,6 +725,7 @@ const styles = StyleSheet.create({
   winTop: { alignItems: "flex-end", position: "absolute", right: 6, top: 6 },
   minBtn: { height: 44, width: 44 },
   minHit: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+  pip: { alignItems: "center", backgroundColor: "#0b1220", justifyContent: "center" },
   overlay: { ...StyleSheet.absoluteFillObject, elevation: 9999, zIndex: 9999 },
   root: { backgroundColor: "#020617", flex: 1 },
   round: { alignItems: "center", justifyContent: "center" },

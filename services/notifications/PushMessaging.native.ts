@@ -6,6 +6,7 @@ import * as TaskManager from "expo-task-manager";
 import { AppState, PermissionsAndroid, Platform } from "react-native";
 import { canAccessPushTokenDashboards } from "../../components/users/pushTokens/utils";
 import { getAppVersionInfo } from "../app/appVersion";
+import { getMeteorHttpOriginUrl } from "../appUrls";
 import { ensureMeteorConnection } from "../meteor/client.native";
 
 type PushData = Record<string, string | number | boolean | null | undefined>;
@@ -49,6 +50,7 @@ export type PushNavigationTarget = {
 
 export type PushDialogPayload = {
   body: string;
+  callFrom?: string;
   imageUrl?: string | null;
   navigationTarget?: PushNavigationTarget | null;
   reason: PushDialogReason;
@@ -58,6 +60,9 @@ export type PushDialogPayload = {
 export const MANUAL_REVIEW_NOTIFICATION_CATEGORY = "EVIDENCIA_MANUAL_REVIEW";
 export const APPROVED_EVIDENCE_SALE_REVIEW_CATEGORY =
   "EVIDENCIA_APROBADA_VENTA_PENDIENTE";
+export const TODUS_CALL_CATEGORY = "TODUS_CALL";
+export const ACCEPT_CALL_ACTION = "ACCEPT_CALL";
+export const REJECT_CALL_ACTION = "REJECT_CALL";
 export const APPROVE_EVIDENCE_ACTION = "APPROVE_EVIDENCE";
 export const REJECT_EVIDENCE_ACTION = "REJECT_EVIDENCE";
 export const APPROVE_SALE_ACTION = "APPROVE_SALE";
@@ -124,7 +129,126 @@ const getBackgroundNotificationResponse = (data: unknown) => {
   }
 
   const response = data as Notifications.NotificationResponse;
-  return response.actionIdentifier === APPROVE_SALE_ACTION ? response : null;
+  if (response.actionIdentifier !== APPROVE_SALE_ACTION && !isCallAction(response.actionIdentifier)) {
+    return null;
+  }
+
+  // En la tarea de Android los datos llegan como texto en `dataString` (el listener ya lo
+  // convierte, la tarea no).
+  const content = response.notification?.request?.content as
+    | (Notifications.NotificationContent & { dataString?: string })
+    | undefined;
+  if (content && !content.data && content.dataString) {
+    try {
+      content.data = JSON.parse(content.dataString);
+    } catch {
+      // datos ilegibles: se ignora la accion
+    }
+  }
+  return response;
+};
+
+const isCallAction = (actionIdentifier: string) =>
+  actionIdentifier === ACCEPT_CALL_ACTION || actionIdentifier === REJECT_CALL_ACTION;
+
+// Con la app cerrada el JS en segundo plano no tiene temporizadores (no puede conectar DDP):
+// el rechazo va en una sola peticion HTTP, autorizada con el codigo que trae el aviso.
+const rejectCallOverHttp = async (data: Record<string, unknown>) => {
+  const response = await fetch(`${getMeteorHttpOriginUrl()}/todus/call/reject`, {
+    body: JSON.stringify({
+      callId: String(data.callId || "0"),
+      peerJid: data.item,
+      token: data.rejectToken,
+      userId: data.toUserId,
+    }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+  if (!response.ok) throw new Error(`reject-${response.status}`);
+};
+
+const TODUS_CALL_CHANNEL_ID = "todus-calls";
+
+// Android: el aviso de llamada llega solo con datos (si no, lo pinta FCM y sin botones) y lo
+// crea la app. Los datos pueden venir sueltos o como JSON dentro de `body`.
+const getCallPushData = (payload: unknown): Record<string, unknown> | null => {
+  const raw = (payload as { data?: Record<string, unknown> } | null)?.data;
+  if (Platform.OS !== "android" || !raw || typeof raw !== "object") return null;
+  let data: Record<string, unknown> = raw;
+  for (const key of ["body", "dataString"]) {
+    const value = raw[key];
+    if (typeof value === "string" && value.startsWith("{")) {
+      try {
+        data = { ...data, ...JSON.parse(value) };
+      } catch {
+        // no era JSON
+      }
+    }
+  }
+  return data.todusKind === "call" ? data : null;
+};
+
+const presentCallNotification = async (data: Record<string, unknown>) => {
+  const notifications = getNotifications();
+  if (!notifications) return;
+  await notifications.setNotificationChannelAsync(TODUS_CALL_CHANNEL_ID, {
+    importance: notifications.AndroidImportance.MAX,
+    lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,
+    name: "Llamadas entrantes",
+    sound: "default",
+    vibrationPattern: [0, 900, 600, 900],
+  });
+  await notifications.scheduleNotificationAsync({
+    identifier: `todus-call-${String(data.item || "")}`,
+    content: {
+      body: String(data.message || "Te están llamando."),
+      categoryIdentifier: TODUS_CALL_CATEGORY,
+      data: { ...data, body: undefined, dataString: undefined },
+      title: String(data.title || "Llamada de toDus"),
+    },
+    trigger: { channelId: TODUS_CALL_CHANNEL_ID },
+  });
+};
+
+// La misma respuesta puede llegar por la tarea, el listener y la consulta de arranque.
+// Se guarda la promesa: la tarea en segundo plano debe esperarla, o Android congela el JS
+// antes de que el rechazo salga.
+const handledCallActions = new Map<string, Promise<void>>();
+
+const handleCallAction = (response: Notifications.NotificationResponse) => {
+  const key = `${response.notification.request.identifier}|${response.actionIdentifier}|${response.notification.date}`;
+  let running = handledCallActions.get(key);
+  if (!running) {
+    running = runCallAction(response);
+    handledCallActions.set(key, running);
+  }
+  return running;
+};
+
+const runCallAction = async (response: Notifications.NotificationResponse) => {
+  const { actionIdentifier, notification } = response;
+  const identifier = notification.request.identifier;
+  const data = (notification.request.content.data || {}) as Record<string, unknown>;
+  const peerJid = typeof data.item === "string" ? data.item : "";
+  getNotifications()?.dismissNotificationAsync(identifier).catch(() => {});
+
+  try {
+    // Carga diferida: el motor de llamadas no debe evaluarse al arrancar la app.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const engine = require("../../components/todus/todusCallEngine");
+    if (actionIdentifier === ACCEPT_CALL_ACTION) {
+      // El CALL pendiente lo reenvia el servidor al abrirse la app. No se filtra por usuario:
+      // recien abierta aun no hay sesion, y la llamada solo llega a quien la tiene.
+      engine.answerFromNotification(peerJid);
+      return;
+    }
+    engine.dismissFromNotification(peerJid);
+    await rejectCallOverHttp(data);
+  } catch (error: any) {
+    console.warn("[PushMessaging] No se pudo responder la llamada desde la notificación", {
+      error: error?.reason || error?.message || "call-action-error",
+    });
+  }
 };
 
 const approveSaleFromBackgroundNotification = async (
@@ -194,8 +318,16 @@ if (
         return;
       }
 
+      const callPush = getCallPushData(data);
+      if (callPush) {
+        await presentCallNotification(callPush);
+        return;
+      }
+
       const response = getBackgroundNotificationResponse(data);
-      if (response) {
+      if (response && isCallAction(response.actionIdentifier)) {
+        await handleCallAction(response);
+      } else if (response) {
         await approveSaleFromBackgroundNotification(response);
       }
     },
@@ -400,9 +532,7 @@ const getTitle = (notification?: Notifications.Notification | null) =>
 const getBody = (notification?: Notifications.Notification | null) =>
   getNotificationContent(notification)?.body ||
   (getNotificationData(notification).body as string) ||
-  (Object.keys(getNotificationData(notification)).length
-    ? JSON.stringify(getNotificationData(notification))
-    : "Tienes un nuevo mensaje");
+  "Tienes un nuevo mensaje";
 
 const getImageUrl = (notification?: Notifications.Notification | null) => {
   const content = getNotificationContent(notification);
@@ -479,7 +609,8 @@ const buildPlatformString = () => {
   const { buildNumber, version: appVersion } = getAppVersionInfo();
 
   if (Platform.OS === "android") {
-    return `${Platform.OS}_expo_${Platform.Version}_v${appVersion}_${buildNumber}`;
+    // `_callui`: esta version sabe crear el aviso de llamada con botones.
+    return `${Platform.OS}_expo_${Platform.Version}_v${appVersion}_${buildNumber}_callui`;
   }
 
   return `${Platform.OS}_expo_v${appVersion}_${buildNumber}`;
@@ -510,6 +641,18 @@ const ensureNotificationCategories = async () => {
     return;
   }
 
+  await notifications.setNotificationCategoryAsync(TODUS_CALL_CATEGORY, [
+    {
+      identifier: ACCEPT_CALL_ACTION,
+      buttonTitle: "Aceptar",
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: REJECT_CALL_ACTION,
+      buttonTitle: "Rechazar",
+      options: { isDestructive: true, opensAppToForeground: false },
+    },
+  ]);
   await notifications.setNotificationCategoryAsync(
     MANUAL_REVIEW_NOTIFICATION_CATEGORY,
     [
@@ -723,10 +866,23 @@ const showPushDialog = async (
     });
   }
 
+  const navigationTarget = resolvePushNavigationTarget(notification);
+  // Si se toco en la bandeja y tiene destino, se navega directo sin aviso encima.
+  if (reason === "opened" && navigationTarget) {
+    emitPushDialog(null);
+    return;
+  }
+
+  const data = getNotificationData(notification);
   emitPushDialog({
+    // Push de una llamada entrante: el banner lo omite si ya esta la pantalla de llamada.
+    callFrom:
+      reason === "foreground" && data.todusKind === "call"
+        ? String(data.item || "")
+        : undefined,
     body: getBody(notification),
     imageUrl: getImageUrl(notification),
-    navigationTarget: resolvePushNavigationTarget(notification),
+    navigationTarget,
     reason,
     title: getTitle(notification),
   });
@@ -930,6 +1086,10 @@ export const setupPushListeners = async (options?: SetupOptions) => {
       await badgeManager.reset();
 
       const notification = response.notification;
+      if (isCallAction(response.actionIdentifier)) {
+        await handleCallAction(response);
+        return;
+      }
         if (isManualReviewAction(response.actionIdentifier)) {
           await options?.onNotificationAction?.(
             notification,
@@ -951,6 +1111,12 @@ export const setupPushListeners = async (options?: SetupOptions) => {
     .then(async (response) => {
       if (response) {
         await badgeManager.reset();
+        if (isCallAction(response.actionIdentifier)) {
+          await handleCallAction(response);
+          // Si no se borra, el proximo arranque volveria a contestar.
+          await notifications.clearLastNotificationResponseAsync?.();
+          return;
+        }
         if (
           isManualReviewAction(response.actionIdentifier) &&
           options?.onNotificationAction

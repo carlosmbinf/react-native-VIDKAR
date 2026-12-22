@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Glass } from "./TodusGlass";
 import { PressableScale } from "./TodusUi";
 import { fmtTime } from "./todusFormat";
+import { useAndroidPip } from "./useAndroidPip";
 import { fmtDuration, mediaUri, saveAndShareMedia } from "./todusMedia";
 
 const { VLCPlayer } = require("react-native-vlc-media-player");
@@ -265,8 +266,9 @@ function VideoPage({ uri, width, height, active, onTap, chromeVisible, bottomIns
  */
 export default function MediaViewer({ items, index = 0, onClose, titleOf }) {
   const open = Array.isArray(items) && items.length > 0;
+  const inPip = useAndroidPip();
   return (
-    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={open}>
+    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={open && !inPip}>
       {open ? (
         <GestureHandlerRootView style={styles.flex}>
           <ViewerBody index={index} items={items} onClose={onClose} titleOf={titleOf} />

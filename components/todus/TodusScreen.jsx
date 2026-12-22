@@ -6,7 +6,6 @@ import {
   AppState,
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -54,7 +53,7 @@ import {
   peerLabel,
   presenceLabel,
 } from "./todusFormat";
-import useTodusAccess, { callTodus, todusErrorMessage } from "./useTodusAccess";
+import useTodusAccess, { callTodus, todusErrorMessage, useTodusAccessReady } from "./useTodusAccess";
 import { useTodusLists } from "./useTodusData";
 
 const TODUS_HEADER_COLOR = MENU_PRINCIPAL_HEADER_COLOR; // mismo cristal que el menú principal
@@ -89,7 +88,7 @@ function LinkAccount() {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
+    <KeyboardAvoidingView behavior="padding" style={styles.flex}>
       <ScrollView keyboardShouldPersistTaps="handled">
         <Animated.View entering={ZoomIn.duration(260)}>
         <Surface elevation={2} style={styles.linkCard}>
@@ -265,6 +264,7 @@ export default function TodusScreen() {
 function TodusScreenBody() {
   const theme = useTheme();
   const hasAccess = useTodusAccess();
+  const accessReady = useTodusAccessReady();
   const data = useTodusLists();
   const { width } = useWindowDimensions();
   const split = width >= SPLIT_MIN_WIDTH;
@@ -446,7 +446,9 @@ function TodusScreenBody() {
     return (
       <View style={[styles.flex, root]}>
         {header({ title: "Todus" })}
-        {centered(<Text style={styles.muted}>Todus no está habilitado en tu cuenta. Pide a un administrador que active el acceso.</Text>)}
+        {centered(
+          accessReady ? <Text style={styles.muted}>Todus no está habilitado en tu cuenta. Pide a un administrador que active el acceso.</Text> : <ActivityIndicator />,
+        )}
       </View>
     );
   }

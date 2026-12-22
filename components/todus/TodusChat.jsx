@@ -323,7 +323,8 @@ export default function TodusChat({ contact, contacts, conversations, myJid, onB
         </Glass>
         </View>
       ) : null}
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
+      {/* Android de borde a borde no redimensiona la ventana: tambien necesita el relleno. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <View style={[styles.flex, { marginBottom: -composerH }]}>
         <Animated.FlatList
           contentContainerStyle={styles.listContent}

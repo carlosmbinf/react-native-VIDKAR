@@ -5,6 +5,13 @@ const NativeVidkarPip = requireOptionalNativeModule("VidkarPip");
 
 export const isNativePipAvailable = () => Platform.OS === "android" && Boolean(NativeVidkarPip);
 
+// Android: entrada/salida de Picture in Picture. Devuelve la funcion para dejar de escuchar.
+export const addNativePipListener = (listener) => {
+  if (!isNativePipAvailable() || typeof NativeVidkarPip.addListener !== "function") return () => {};
+  const sub = NativeVidkarPip.addListener("onPipChange", (event) => listener(Boolean(event?.active)));
+  return () => sub.remove();
+};
+
 // Servicio en primer plano de una llamada (Android): mantiene microfono/camara fuera de la app.
 export const startNativeCallService = async (title, text, video) => {
   if (!isNativePipAvailable() || typeof NativeVidkarPip.startCallService !== "function") return false;

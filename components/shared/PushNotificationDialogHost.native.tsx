@@ -1,363 +1,213 @@
 import { router } from "expo-router";
-import React from "react";
-import { Image, ScrollView, StyleSheet, View } from "react-native";
+import React, { useSyncExternalStore } from "react";
 import {
-    Avatar,
-    Button,
-    Modal,
-    Portal,
-    Surface,
-    Text,
-    useTheme,
-} from "react-native-paper";
+    Animated,
+    Image,
+    PanResponder,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    useWindowDimensions,
+    View,
+} from "react-native";
+import { Avatar, IconButton, Portal, Surface, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { BlurView } from "expo-blur";
 import {
     dismissPushDialog,
     subscribeToPushDialog,
     type PushDialogPayload,
 } from "../../services/notifications/PushMessaging.native";
+import { callStore } from "../todus/todusCallEngine";
 
-const ACCENT = "#4f6bff";
-const DIALOG_BACKGROUND = "rgba(7, 13, 27, 0.82)";
-const DIALOG_BORDER = "rgba(255, 255, 255, 0.1)";
-const HERO_BACKGROUND = "rgba(79, 107, 255, 0.12)";
-const HERO_BORDER = "rgba(120, 142, 255, 0.18)";
-const CARD_BORDER = "rgba(255, 255, 255, 0.08)";
-const TEXT_PRIMARY = "#f8fafc";
-const TEXT_SECONDARY = "rgba(226, 232, 240, 0.8)";
-const TEXT_MUTED = "rgba(191, 202, 219, 0.72)";
+// Aviso dentro de la app: banner superior que no tapa ni bloquea la pantalla. Se cierra solo,
+// deslizando hacia arriba o con la X; al tocarlo abre su destino (o muestra el texto completo).
+const AUTO_HIDE_MS = 5000;
+const LONG_TEXT_HIDE_MS = 10000;
+// Espera antes de mostrar el push de una llamada: normalmente ya esta la pantalla de llamada.
+const CALL_PUSH_DELAY_MS = 2500;
+
+// La pantalla de llamada ya avisa: se recuerda la ultima para descartar su push atrasado.
+let lastCall = { peer: "", at: 0 };
+callStore.subscribe(() => {
+  const call = callStore.getSnapshot();
+  if (call.phase !== "idle") lastCall = { peer: call.peerJid || "", at: Date.now() };
+});
+
+// Cada pantalla monta su host; solo el ultimo pinta y lleva el temporizador, para no apilar
+// banners ni que una copia tapada cierre el aviso que se esta leyendo.
+const hosts: object[] = [];
+const hostListeners = new Set<() => void>();
+const subscribeHosts = (listener: () => void) => {
+  hostListeners.add(listener);
+  return () => {
+    hostListeners.delete(listener);
+  };
+};
+const topHost = () => hosts[hosts.length - 1];
 
 export default function PushNotificationDialogHost() {
+  const [id] = React.useState(() => ({}));
+  React.useEffect(() => {
+    hosts.push(id);
+    hostListeners.forEach((l) => l());
+    return () => {
+      hosts.splice(hosts.indexOf(id), 1);
+      hostListeners.forEach((l) => l());
+    };
+  }, [id]);
+  const isTop = useSyncExternalStore(subscribeHosts, topHost) === id;
   const theme = useTheme();
-  const isDarkMode = theme.dark;
-  const { top, bottom } = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const call = useSyncExternalStore(callStore.subscribe, callStore.getSnapshot);
   const [payload, setPayload] = React.useState<PushDialogPayload | null>(null);
+  const [expanded, setExpanded] = React.useState(false);
+  const [held, setHeld] = React.useState(false);
   const [imageFailed, setImageFailed] = React.useState(false);
-  const [imageAspectRatio, setImageAspectRatio] = React.useState<number | null>(
-    null,
+  const [callReady, setCallReady] = React.useState(false);
+  const [translateY] = React.useState(() => new Animated.Value(-200));
+
+  React.useEffect(
+    () =>
+      subscribeToPushDialog((next) => {
+        setPayload(next);
+        // Lo que el usuario toco desde la bandeja y no tiene destino se muestra entero.
+        setExpanded(next?.reason === "opened");
+        setHeld(false);
+        setImageFailed(false);
+        setCallReady(false);
+      }),
+    [],
   );
 
-  React.useEffect(() => {
-    return subscribeToPushDialog((nextPayload) => {
-      setPayload(nextPayload);
-    });
-  }, []);
+  const isCallPush = Boolean(payload?.callFrom);
+  const callAlreadyShown =
+    isCallPush &&
+    (call.phase !== "idle" ||
+      (lastCall.peer === payload?.callFrom && Date.now() - lastCall.at < 60000));
 
   React.useEffect(() => {
-    setImageFailed(false);
-    setImageAspectRatio(null);
-  }, [payload?.imageUrl]);
+    if (!isCallPush) return undefined;
+    if (callAlreadyShown) {
+      dismissPushDialog();
+      return undefined;
+    }
+    const t = setTimeout(() => setCallReady(true), CALL_PUSH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [isCallPush, callAlreadyShown, payload]);
 
-  const handleDismiss = React.useCallback(() => {
-    dismissPushDialog();
-  }, []);
+  const visible = isTop && Boolean(payload) && (!isCallPush || (callReady && !callAlreadyShown));
 
-  const handleOpen = React.useCallback(() => {
-    const navigationTarget = payload?.navigationTarget;
+  React.useEffect(() => {
+    if (!visible) return;
+    translateY.setValue(-200);
+    Animated.spring(translateY, { toValue: 0, bounciness: 4, useNativeDriver: true }).start();
+  }, [visible, payload, translateY]);
 
-    dismissPushDialog();
+  // Sin temporizador mientras se toca, se lee expandido o es algo que el usuario pidio ver.
+  React.useEffect(() => {
+    if (!visible || held || expanded) return undefined;
+    const long = (payload?.body?.length || 0) > 120;
+    const t = setTimeout(dismissPushDialog, long ? LONG_TEXT_HIDE_MS : AUTO_HIDE_MS);
+    return () => clearTimeout(t);
+  }, [visible, held, expanded, payload]);
 
-    if (!navigationTarget?.pathname) {
+  const [pan] = React.useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => g.dy < -6 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderGrant: () => setHeld(true),
+      onPanResponderMove: (_, g) => translateY.setValue(Math.min(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        setHeld(false);
+        if (g.dy < -30 || g.vy < -0.5) dismissPushDialog();
+        else Animated.spring(translateY, { toValue: 0, useNativeDriver: true }).start();
+      },
+      onPanResponderTerminate: () => {
+        setHeld(false);
+        translateY.setValue(0);
+      },
+    }),
+  );
+
+  const handlePress = () => {
+    const target = payload?.navigationTarget;
+    if (!target?.pathname) {
+      setExpanded((v) => !v);
       return;
     }
-
+    dismissPushDialog();
     requestAnimationFrame(() => {
-      router.push({
-        pathname: navigationTarget.pathname as never,
-        params: navigationTarget.params,
-      });
+      router.push({ pathname: target.pathname as never, params: target.params });
     });
-  }, [payload?.navigationTarget]);
+  };
 
-  const shouldShowImage = Boolean(payload?.imageUrl && !imageFailed);
-  const normalizedTitle = (payload?.title || "Nueva notificación").trim();
-  const normalizedBody = (payload?.body || "Tienes un nuevo mensaje").trim();
+  if (!payload || !visible) return null;
+
+  const title = (payload.title || "Nueva notificación").trim();
+  const body = (payload.body || "Tienes un nuevo mensaje").trim();
+  const image = payload.imageUrl && !imageFailed ? payload.imageUrl : null;
 
   return (
     <Portal>
-      <Modal
-        visible={Boolean(payload)}
-        onDismiss={handleDismiss}
-        style={styles.modalWrapper}
-        contentContainerStyle={styles.modalContainer}
-      >
-        <BlurView
-          intensity={24}
-          tint={isDarkMode ? "dark" : "light"}
-          style={StyleSheet.absoluteFill}
-          experimentalBlurMethod="dimezisBlurView"
-          renderToHardwareTextureAndroid={true}
-        />
-
-        <View style={[styles.dialog, styles.dialogChrome]}>
-          <Surface
-            elevation={0}
-            style={[
-              styles.hero,
-              styles.heroChrome,
-              { paddingTop: Math.max(top, 56) },
-            ]}
-          >
-            <View style={styles.heroRow}>
-              <View style={styles.heroIdentity}>
-                <Avatar.Icon
-                  icon="bell-ring-outline"
-                  size={52}
-                  color="#ffffff"
-                  style={styles.avatar}
-                />
-
-                <View style={styles.heroTextBlock}>
-                  <Text style={styles.overline}>VIDKAR</Text>
-                  <Text style={styles.heroTitle}>{normalizedTitle}</Text>
-                </View>
+      <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        <Animated.View
+          {...(expanded ? null : pan.panHandlers)}
+          pointerEvents="box-none"
+          style={[
+            styles.wrapper,
+            { top: insets.top + 6, left: insets.left + 8, right: insets.right + 8, transform: [{ translateY }] },
+          ]}
+        >
+          <Surface elevation={4} style={[styles.card, { backgroundColor: theme.colors.elevation.level3 }]}>
+            <View style={styles.bar}>
+            <Pressable
+              accessibilityHint={payload.navigationTarget ? "Abre la notificación" : "Muestra el texto completo"}
+              accessibilityLiveRegion="polite"
+              accessibilityRole="button"
+              onPress={handlePress}
+              onPressIn={() => setHeld(true)}
+              onPressOut={() => setHeld(false)}
+              style={styles.row}
+            >
+              <Avatar.Icon icon="bell-outline" size={38} style={styles.icon} />
+              <View style={styles.texts}>
+                <Text numberOfLines={1} style={styles.title} variant="titleSmall">
+                  {title}
+                </Text>
+                <ScrollView scrollEnabled={expanded} style={{ maxHeight: expanded ? height * 0.4 : undefined }}>
+                  <Text numberOfLines={expanded ? undefined : 2} variant="bodySmall">
+                    {body}
+                  </Text>
+                </ScrollView>
               </View>
-
-              {/* <IconButton
+              {image ? (
+                <Image onError={() => setImageFailed(true)} source={{ uri: image }} style={styles.thumb} />
+              ) : null}
+            </Pressable>
+              <IconButton
+                accessibilityLabel="Cerrar aviso"
                 icon="close"
+                onPress={dismissPushDialog}
                 size={18}
-                iconColor={TEXT_PRIMARY}
-                onPress={handleDismiss}
-                style={styles.closeButton}
-              /> */}
+                style={styles.close}
+              />
             </View>
           </Surface>
-
-          <View style={styles.content}>
-            <ScrollView
-              style={styles.scrollView}
-              bounces={false}
-              contentContainerStyle={styles.scrollContent}
-              showsVerticalScrollIndicator={false}
-            >
-              <Surface elevation={0} style={styles.messageCard}>
-                <Text style={styles.sectionLabel}>Mensaje</Text>
-                <Text style={styles.body}>{normalizedBody}</Text>
-
-                {shouldShowImage ? (
-                  <View style={styles.mediaWrapper}>
-                    <Image
-                      source={{ uri: payload?.imageUrl || undefined }}
-                      style={[
-                        styles.media,
-                        imageAspectRatio
-                          ? { aspectRatio: imageAspectRatio }
-                          : null,
-                      ]}
-                      resizeMode="cover"
-                      onLoad={(event) => {
-                        const sourceWidth = event.nativeEvent.source?.width;
-                        const sourceHeight = event.nativeEvent.source?.height;
-
-                        if (sourceWidth && sourceHeight) {
-                          setImageAspectRatio(sourceWidth / sourceHeight);
-                        }
-                      }}
-                      onError={() => setImageFailed(true)}
-                    />
-                  </View>
-                ) : null}
-              </Surface>
-
-              <Text style={styles.footerHint}>
-                Puedes cerrar este aviso cuando termines de leerlo.
-              </Text>
-            </ScrollView>
-          </View>
-
-          <View
-            style={[styles.actions, { paddingBottom: Math.max(bottom, 18) }]}
-          >
-            {payload?.navigationTarget ? (
-              <Button
-                mode="outlined"
-                onPress={handleOpen}
-                textColor={TEXT_PRIMARY}
-                contentStyle={styles.actionContent}
-                style={[styles.actionButton, styles.openButton]}
-              >
-                Abrir
-              </Button>
-            ) : null}
-            <Button
-              mode="contained"
-              onPress={handleDismiss}
-              buttonColor={ACCENT}
-              contentStyle={styles.actionContent}
-              style={styles.actionButton}
-            >
-              Cerrar
-            </Button>
-          </View>
-        </View>
-      </Modal>
+        </Animated.View>
+      </View>
     </Portal>
   );
 }
 
 const styles = StyleSheet.create({
-  actionButton: {
-    borderRadius: 16,
-  },
-  actionContent: {
-    minWidth: 132,
-    minHeight: 44,
-  },
-  actions: {
-    alignItems: "flex-end",
-    flexDirection: "row",
-    gap: 10,
-    justifyContent: "flex-end",
-    paddingHorizontal: 22,
-    paddingTop: 0,
-  },
-  avatar: {
-    backgroundColor: ACCENT,
-    marginRight: 14,
-  },
-  body: {
-    color: TEXT_SECONDARY,
-    fontSize: 12,
-    lineHeight: 24,
-  },
-  closeButton: {
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    margin: 0,
-  },
-  content: {
-    flex: 1,
-    paddingBottom: 0,
-  },
-  dialogChrome: {
-    backgroundColor: DIALOG_BACKGROUND,
-    borderColor: DIALOG_BORDER,
-  },
-  dialog: {
-    borderRadius: 28,
-    borderWidth: 1,
-    flex: 1,
-    overflow: "hidden",
-    width: "100%",
-  },
-  dismissPill: {
-    borderRadius: 999,
-    overflow: "hidden",
-  },
-  dismissPillText: {
-    color: TEXT_MUTED,
-    fontSize: 12,
-    fontWeight: "700",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  footerHint: {
-    color: TEXT_MUTED,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 14,
-    paddingHorizontal: 22,
-    textAlign: "center",
-  },
-  hero: {
-    borderBottomWidth: 1,
-    paddingHorizontal: 22,
-    paddingVertical: 18,
-  },
-  heroChrome: {
-    backgroundColor: HERO_BACKGROUND,
-    borderBottomColor: HERO_BORDER,
-  },
-  heroIdentity: {
-    alignItems: "center",
-    flex: 1,
-    flexDirection: "row",
-    marginRight: 10,
-  },
-  heroRow: {
-    alignItems: "center",
-    flexDirection: "row",
-  },
-  heroSubtitle: {
-    color: TEXT_MUTED,
-    fontSize: 12,
-    lineHeight: 16,
-    marginTop: 4,
-  },
-  heroTextBlock: {
-    flex: 1,
-  },
-  heroTitle: {
-    color: TEXT_PRIMARY,
-    fontSize: 16,
-    fontWeight: "800",
-    lineHeight: 28,
-  },
-  media: {
-    height: undefined,
-    width: "100%",
-  },
-  mediaWrapper: {
-    backgroundColor: "rgba(255, 255, 255, 0.04)",
-    borderColor: CARD_BORDER,
-    borderRadius: 20,
-    borderWidth: 1,
-    marginTop: 18,
-    overflow: "hidden",
-  },
-  messageCard: {
-    // borderRadius: 22,
-    // padding: 5,
-  },
-  messageTitle: {
-    color: TEXT_PRIMARY,
-    fontSize: 19,
-    fontWeight: "800",
-    lineHeight: 26,
-    marginBottom: 16,
-  },
-  modalContainer: {
-    flex: 1,
-    height: "100%",
-    margin: 0,
-    padding: 0,
-  },
-  modalWrapper: {
-    justifyContent: "flex-start",
-    marginBottom: 0,
-    marginTop: 0,
-  },
-  openButton: {
-    borderColor: "rgba(255, 255, 255, 0.2)",
-  },
-  overline: {
-    color: ACCENT,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.8,
-    marginBottom: 6,
-    textTransform: "uppercase",
-  },
-  sectionLabel: {
-    color: TEXT_MUTED,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.8,
-    marginBottom: 8,
-    textTransform: "uppercase",
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 22,
-    paddingTop: 18,
-    paddingBottom: 6,
-  },
-  titleRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
+  bar: { alignItems: "center", flexDirection: "row", paddingRight: 4 },
+  card: { alignSelf: "center", borderRadius: 16, maxWidth: 560, width: "100%" },
+  close: { alignSelf: "flex-start", margin: 0 },
+  icon: { marginRight: 10 },
+  row: { alignItems: "center", flex: 1, flexDirection: "row", minHeight: 60, paddingLeft: 12, paddingVertical: 10 },
+  texts: { flex: 1 },
+  thumb: { borderRadius: 8, height: 44, marginLeft: 8, width: 44 },
+  title: { fontWeight: "700" },
+  wrapper: { position: "absolute" },
 });
